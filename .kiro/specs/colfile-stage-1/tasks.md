@@ -11,7 +11,7 @@ Each error code arrives with the task that can test it, so no task ends with
 failing tests: **task 4** adds E01–E16, E24, E25; **task 5** adds E17; **task 8**
 adds E18–E23; **task 10** adds E26–E28.
 
-- [ ] 1. Set up the repo, package, pytest and GitHub Actions for both systems
+- [x] 1. Set up the repo, package, pytest and GitHub Actions for both systems
   - Create `pyproject.toml` (setuptools, pip-installable), the `colfile` package
     skeleton (`model`, `io`, `check`, `sizes`, `flatten`, `seeds`, `cli`,
     `__init__`), and the `examples/`, `examples/broken/`, `schema/`, `tests/`
@@ -50,8 +50,10 @@ adds E18–E23; **task 10** adds E26–E28.
     exact fractions. **Until task 4 exists, `read` surfaces only `_json` parse
     errors and Pydantic validation errors** — the plain-JSON checker pass is
     wired in at task 4.
-  - 2.3a Keep `io` and `check` both importing `_json`, never each other, so there
-    is no circular import.
+  - 2.3a Both `io` and `check` import `_json` for the shared parse. The import
+    between the two packages is **one-way**: from task 4, `io` may import `check`,
+    and `check` never imports `io`. At task 2 neither import exists yet, so there
+    is no cycle to worry about.
   - 2.4 Create `examples/pair.col.json` matching the document's sample file.
   - _Requirements: 1.1, 1.2, 1.3, 1.4, 1.5, 4.1, 4.2, 4.3_
 
@@ -85,9 +87,10 @@ adds E18–E23; **task 10** adds E26–E28.
     the rules for E01–E16, E24 and E25: solver-name validation (E09), the E11
     Gaussian-tail test with `math.erfc` and mirrored tails, E06 disallowing `/`
     and `@` in ids, device settings required (E04), and the fail-slow collector
-    returning all problems in one pass. `check` imports `_json`, never `io`. Wire
-    the checker into `io.read` so, from this task on, `read` raises an error
-    carrying that same problem list.
+    returning all problems in one pass. `check` parses with `_json` and **never
+    imports `io`**. Wire the checker into `io.read` (so `io` imports `check`, the
+    one-way direction) so, from this task on, `read` raises an error carrying that
+    same problem list.
   - _Requirements: 3.1, 3.2, 3.3, 3.4, 4.4_
 
 - [ ] 5. Write the size rule and match the table, then add E17

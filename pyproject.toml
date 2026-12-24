@@ -8,7 +8,6 @@ version = "0.1.0"
 description = "Read, check, save and flatten cortical-column model files (stage 1)."
 readme = "README.md"
 requires-python = ">=3.11"
-license = "MIT"
 authors = [{ name = "Rowan" }]
 dependencies = [
     "pydantic>=2,<3",

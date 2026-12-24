@@ -1,0 +1,8 @@
+- docs/stage-1.md is the source of truth. If something is unclear, ask.
+- Write the tests for a task before its code.
+- Never change a known answer or a broken example to make a test pass.
+- Never add a size limit or a size warning.
+- Never run or import code from a project folder.
+- No packages beyond the ones listed in the spec.
+- Everything must work on Windows and Linux. Use pathlib for paths.
+- Do not start simulation, drawing or plug-ins. Those are later stages.

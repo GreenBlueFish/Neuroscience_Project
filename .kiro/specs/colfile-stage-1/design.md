@@ -59,26 +59,29 @@ tests/
 ### Module responsibilities and dependencies
 
 - `model.py` depends on nothing in the package. Defines the classes and defaults.
+- `model.py` depends on nothing in the package. Defines the classes and defaults.
 - `_json.py` depends on nothing. Private module holding the raw JSON parse:
   reads text to plain data, reports line/column (E01 / 1.2), and rejects `NaN`,
-  `Infinity` and duplicate keys. Both `io.py` and `check.py` import it, so
-  neither imports the other — this is what keeps the graph acyclic.
-- `io.py` depends on `model` and `_json`. Reading (version gate, upgrade hook,
-  model construction) and atomic, stable-byte saving. It does **not** import
-  `check`.
+  `Infinity` and duplicate keys. Both `io.py` and `check.py` import it, so the
+  shared parse never forces `check` to reach into `io`.
+- `io.py` depends on `model`, `_json`, and — **from task 4 on** — `check`.
+  Reading (version gate, upgrade hook, model construction), running the checker
+  over the plain data, and atomic, stable-byte saving. The import is **one-way**:
+  `io` may import `check`, and `check` never imports `io`.
 - `sizes.py` depends on nothing. Pure integer/fraction size rule.
 - `seeds.py` depends on nothing. `make_seed` exactly as specified.
 - `check.py` depends on `model`, `_json`, `sizes` (for E11 and size-derived
-  checks). Emits a full `Problem` list in one pass. It does **not** import `io`.
+  checks). Emits a full `Problem` list in one pass. It **never imports `io`** —
+  it parses with `_json` directly, so `read` can call it without a cycle.
 - `flatten.py` depends on `model`, `io` (to open inner chips), `sizes`, `seeds`.
   Resolves nesting, overrides, split layers, pins → flat network.
 - `cli.py` depends on all of the above.
 
-The dependency graph is acyclic: `_json` and `model` are leaves; `io` and
-`check` both sit on `_json` + `model` without referencing each other; `sizes`
-and `seeds` are leaves under `check`/`flatten`; `flatten` sits on `io`. `read`
-calls `check` (task 4 onward), but `check` never calls back into `io` — the
-shared parse lives in `_json`, so there is no cycle.
+The dependency graph is acyclic: `_json` and `model` are leaves; `check` sits on
+`_json` + `model` + `sizes` and imports nothing else in the package; `io` sits
+on `_json` + `model` and, from task 4, on `check`; `sizes` and `seeds` are
+leaves; `flatten` sits on `io`. The one direction `io → check` is safe because
+`check` reads JSON through `_json`, never through `io`.
 
 ## Components and interfaces
 
@@ -186,7 +189,8 @@ Resting voltage is `E_leak` for `lif` and `v_rest` for `izhikevich`.
   1.2) and rejects `NaN`, `Infinity` and a key written twice in one object (the
   stdlib reader accepts all three unless told not to, so `_json` passes
   `parse_constant` and an object-pairs hook that refuses duplicate keys). `io`
-  and `check` share this one function, so neither imports the other.
+  and `check` both call this one function, so `check` never needs to import `io`;
+  the only package import between the two is one-way, `io → check` from task 4.
 - Version gate: `format` newer than known → refuse, naming the needed version
   (1.3); `format` below 1 or missing → E02; equal → load; older → run the
   **upgrade hook**.
