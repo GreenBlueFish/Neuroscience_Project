@@ -28,19 +28,14 @@ Only this library ever touches the JSON. The C++ engine receives plain arrays fr
 
 *Diagram: Every other part of the app goes through one library (What stage 1 builds and what will use it)*
 
-+ Blue is built in stage 1. Dashed comes later.
-+ Project folder · Chip files as JSON
-+ Read · Text into objects (blue)
-+ Check · Lists every problem (blue)
-+ Flatten · One network, no chips (blue)
-+ Canvas, stage 3 · Shows and edits chips (dashed)
-+ Engine, stage 2 · Runs plain arrays (dashed)
-+ Project folder → Read
-+ Read → Check
-+ Check → Flatten
-+ Check → Canvas, stage 3
-+ Flatten → Engine, stage 2
-+ Canvas, stage 3 → Project folder: saves through the library
+Blue is built in stage 1. Dashed comes later.\
+Project folder · Chip files as JSON\
+Read · Text into objects\
+Check · Lists every problem\
+Flatten · One network, no chips\
+Canvas, stage 3 · Shows and edits chips\
+Engine, stage 2 · Runs plain arrays\
+saves through the library
 
 ### Main decisions
 
@@ -58,7 +53,7 @@ Only this library ever touches the JSON. The C++ engine receives plain arrays fr
 
 ### Tools
 
-- Python 3.11 or newer
+- Python 3.11 or newer, installed with pip from one pyproject.toml using setuptools
 - Pydantic 2 for the data classes and the JSON Schema
 - pytest and Hypothesis for tests
 - GitHub Actions running Windows and Ubuntu
@@ -105,7 +100,10 @@ A chip file ends in `.col.json` and holds one JSON object in UTF-8. This is a co
      "weight": {"dist": "gaussian", "mean": 87.8, "variance": 77.44,
                 "min": 0, "source": "potjans2014"},
      "delay": 1.5}
-  ]
+  ],
+  "references": {
+    "potjans2014": "Potjans and Diesmann, Cerebral Cortex 2014"
+  }
 }
 ```
 
@@ -152,6 +150,10 @@ Whole-number fields such as `n`, `cells` and `parts` take plain numbers only.
 
 `defaults` is an object with up to three keys, `population`, `wire` and `dendrite`. Each one holds the same fields as the item it fills in, without `id`, `from` or `to`.
 
+`references` is an object that maps a short key to a line of text about the paper.
+
+A `share` may be a whole number or a decimal, read as the exact decimal that was typed. It must be above 0 for a population. A sublayer’s share may be 0.
+
 ### Populations
 
 | Field | Default | Meaning |
@@ -186,6 +188,22 @@ A pyramidal cell must have at least 2 parts. There is no maximum.
 
 The Izhikevich model uses its 2007 form, which has a capacitance and takes current in pA. The better-known 2003 form has no real current unit, so weights in pA would mean nothing. Values for a, b, c and d from the 2003 form cannot be copied across.
 
+Solver names are `auto`, `exact`, `exponential_euler`, `rk2`, `rk4`, `implicit` and `dormand_prince`. Any other name is E09. Stage 1 checks only the name. Whether a solver suits a model is checked in stage 2.
+
+### Built-in defaults
+
+A file may leave out any model or dendrite setting. Flattening then fills in these values:
+
+| Item | Built-in values | Where they come from |
+| --- | --- | --- |
+| `lif` | `C` 250, `tau_m` 10, `threshold` −50, `reset` −65, `refractory` 2 | Potjans and Diesmann |
+| `lif` | `E_leak` −65 | Estimate |
+| `izhikevich` | `C` 100, `k` 0.7, `v_rest` −60, `v_threshold` −40, `a` 0.03, `b` −2, `c` −50, `d` 100, `v_peak` 35 | Regular spiking cell, 2007 form |
+| `dendrite` | `length` 500, `diameter` 2, `membrane_resistance` 12500, `inner_resistance` 50, `membrane_capacitance` 0.8 | Estimate |
+| `dendrite` | `coupling` is `auto`, and `rest` is the cell’s own resting voltage | Rule |
+
+Resting voltage means `E_leak` for `lif` and `v_rest` for `izhikevich`. Capacitance is in pF, times are in ms and voltages in mV. Keep all of these in one table in `model.py`, so they are easy to change.
+
 ### Dendrite
 
 | Field | Unit | Meaning |
@@ -196,6 +214,14 @@ The Izhikevich model uses its 2007 form, which has a capacitance and takes curre
 | `membrane_capacitance` | µF/cm² | Slows voltage changes |
 | `rest` | mV | Resting voltage |
 | `coupling` | nS | `auto`, or a number between neighbouring parts |
+
+One `dendrite` block describes the whole dendrite, whatever `parts` is:
+
+- Part 0 is the soma, part 1 is next to it, and the last part is the tip.
+- The dendrite is cut into `parts` − 1 pieces of equal length and the same diameter.
+- A number in `coupling` applies between every pair of neighbours, including soma and part 1.
+
+Stage 1 stores these settings and passes them on. The engine does the arithmetic in stage 2.
 
 ### Wires
 
@@ -216,6 +242,22 @@ The Izhikevich model uses its 2007 form, which has a capacitance and takes curre
 | sub | None | Splits the wire between sublayers, used only when a layer is apart |
 
 A wire from a device reaches every cell of its target, so it leaves out `cells` and `p`. A wire into a pin leaves out `p` and `site`, and may set `p_scale`.
+
+`synapse`, `short_term` and `learning` are objects. For the last two, the text `"none"` is also allowed.
+
+| Field | Allowed forms in format 1 |
+| --- | --- |
+| `synapse` | `{"shape": "exponential", "tau": 0.5}`, or `alpha` as the shape |
+| `short_term` | `{"rule": "depress_facilitate", "U": 0.5, "tau_recover": 800, "tau_facilitate": 0}` |
+| `learning` | `{"rule": "stdp", "a_plus": 0.01, "a_minus": 0.012, "tau_plus": 20, "tau_minus": 20, "w_max": 200}` |
+
+The numbers only show the shape of each object, and are not defaults. Every setting shown is needed, and a missing one is E04. An unknown shape or rule is E09. Numbers out of bounds are E10:
+
+- `U` is above 0 and at most 1.
+- `tau_facilitate` is zero or more, and every other `tau` is above zero.
+- `a_plus`, `a_minus` and `w_max` are zero or more. STDP subtracts `a_minus`, so it is written as a positive number.
+
+Times are in ms and `w_max` is in pA. `a_plus` and `a_minus` are fractions of `w_max`. A learning rule may also be `plugin:<name>`, and its settings are kept without being checked. Conductance synapses come later, because their weights need a different unit.
 
 A distance runs from 0 at the soma to 1 at the tip.
 
@@ -284,6 +326,19 @@ The `on` and `from` fields can also name a pin of an inner chip, such as `col1/s
 
 Plugging a population or chip into a pin adds no cells and no delay.
 
+The six standard pins, in file order:
+
+| Id | Label | `dir` |
+| --- | --- | --- |
+| `sensory_in` | Sensory in | `in` |
+| `lateral_in` | Lateral in | `in` |
+| `top_down_in` | Top-down in | `in` |
+| `l23_out` | L2/3 out | `out` |
+| `l5_out` | L5 out | `out` |
+| `l6_out` | L6 out | `out` |
+
+An unfinished pin is valid. An input pin may have an empty `lands` list, and an output pin may leave out `from`. A wire to an unfinished pin makes no connections, and `show` lists it.
+
 ### Chips
 
 ```json
@@ -310,6 +365,8 @@ A chip’s `n` covers only its own populations. Chips placed inside it keep thei
 | `probe` | `on`: one population path, and `cell`: a number |
 
 Background and stimulators send their output through ordinary wires. Recorders and probes have no wires, so they never change the network.
+
+Every setting in this table is needed, and a missing one is E04. A stimulator’s `size` is in pA for `pulse` and `current`, and in Hz for `spikes`.
 
 ### Run settings
 
@@ -346,6 +403,8 @@ Objects are merged field by field. A spread is replaced whole, so an old varianc
 
 An override’s `at` is a path to a population, device, wire, chip or layer, and a layer is written layers/L23. It cannot add or remove items.
 
+A wire’s path is its `id`, so `L23.exc-to-L23.exc` is a valid `at`. A wire inside an inner chip is `col1/L23.exc-to-L23.exc`.
+
 ### Flattening
 
 Flattening opens every chip and gives one list of populations, one of devices and one of wires, with no chips or pins left.
@@ -378,6 +437,31 @@ A wire is only divided when it has `sub`, even an empty list. It then becomes on
 Dividing a wire gives it new seeds. The network then behaves the same on average, but not spike for spike.
 
 **Going back to together:** a wire that names one part, such as `L23.exc@L2`, is left out. A pin, recorder or probe that names a part uses the whole population, so the chip still plugs in. `show` lists everything affected.
+
+### Layer order
+
+From the top down, the built-in order is `L1`, `L23`, `L4`, `L5`, `L6`. When a layer is apart, its sublayers take its place in the order they are listed.
+
+- A dendrite can reach its own layer and every layer above it, up to `L1`.
+- `thalamus` is not in the order, so a dendrite cannot target it.
+- A `site` naming `L23` means both sublayers when the layer is apart. A `site` naming `L2` means all of `L23` when it is together.
+
+### Flat file
+
+`flatten` writes one JSON object with these fields:
+
+| Field | Holds |
+| --- | --- |
+| `flat_format` | 1 |
+| `run` | Step, seed and length, with defaults filled in |
+| `groups` | One entry per whole population: `path`, `start`, `cells` |
+| `populations` | One entry per population or part: `path`, `group`, `start`, `cells`, and all its settings |
+| `devices` | One entry per device: `path` and its settings |
+| `wires` | One entry per wire: `path`, `from`, `to`, and all its settings |
+
+For a population that is not split, the group and the population have the same path. A wire’s `from` and `to` can name a group, a population or a device. Every default is filled in here, unlike in a saved chip file.
+
+Each flat population also has `effect`, either `excites` or `inhibits`, taken from its `kind`. The engine needs it because weights are always positive.
 
 ### Seeds
 
@@ -413,6 +497,8 @@ As a user, I want to open a chip file and trust that nothing was lost or guessed
 - 1.4 WHEN `format` is older, the library SHALL upgrade the object in memory and leave the file alone.
 - 1.5 The library SHALL never run or import code from a project folder.
 
+Format 1 is the first version, so 1.4 has nothing to upgrade yet. Build the hook with an empty list of upgrades, and test it with a made-up upgrade inside the test. A `format` below 1 is E02.
+
 ### 2. Saving
 
 As a user, I want small, clean changes in Git when I edit one thing.
@@ -421,6 +507,8 @@ As a user, I want small, clean changes in Git when I edit one thing.
 - 2.2 WHEN a saved file is saved again with no edits, the bytes SHALL be identical on Windows and Linux.
 - 2.3 WHEN saving fails partway, the old file SHALL still be intact.
 - 2.4 The contents of `ext` SHALL be kept unchanged.
+- 2.5 The library SHALL read and save layout files, and a missing layout file SHALL give empty positions.
+- 2.6 WHEN a number was not edited, saving SHALL keep its value and whether it is whole or decimal, so 4 never becomes 4.0. Spelling may change, so 1.50 may be saved as 1.5.
 
 ### 3. Checking
 
@@ -439,6 +527,24 @@ As a user, I want to change any value or its spread and still find my way back t
 - 4.2 WHEN a value has `data`, `reset_to_data` SHALL restore the published mean and variance and keep the range.
 - 4.3 The library SHALL give the standard deviation of a spread and accept one when setting it.
 - 4.4 WHEN almost no draw could land inside a range, the checker SHALL report it. The limit is a chance below one in a million.
+
+The names to use, on a class called `Spread`:
+
+- `spread.sd` gives the standard deviation, the square root of the variance.
+- `Spread.from_sd(mean, sd, ...)` makes a spread from one.
+- `spread.reset_to_data()` returns a new spread and leaves the old one alone.
+
+If the value has no `data`, `reset_to_data()` raises a clear error and changes nothing.
+
+The chance in 4.4 is the part of the Gaussian that lies between `min` and `max`:
+
+```latex
+P = \Phi\!\left(\frac{\text{max} - \text{mean}}{\sigma}\right) - \Phi\!\left(\frac{\text{min} - \text{mean}}{\sigma}\right), \qquad \Phi(z) = \tfrac{1}{2}\,\text{erfc}\!\left(\frac{-z}{\sqrt{2}}\right)
+```
+
+A missing `min` or `max` counts as infinite. Use `math.erfc`, and when both ends are above the mean, use the mirrored tails so small chances stay accurate. With a variance of 0, the check is only whether the mean is inside the range.
+
+Two tests: mean 0, variance 1 and `min` 4.7 passes, with a chance of 1.30 in a million. The same with `min` 4.8 is E11, with 0.79 in a million.
 
 ### 5. Sizes
 
@@ -475,6 +581,21 @@ As a user, I want my friend to open my file and get my network.
 
 In a blank chip, the six pins have no landings yet. Requirement 3 treats an empty pin as valid.
 
+A blank chip also lists the layers `L1`, `L23`, `L4`, `L5` and `L6`, with `L23` able to split and set to together.
+
+`show` prints plain text in this form. The notes section lists fallbacks, paused wires and unfinished pins:
+
+```text
+pair  100 cells, 2 populations, 1 wire
+  L5.exc  pyramidal  80
+  L5.pv   pv         20
+
+notes
+  (none)
+```
+
+Inner chips are indented under their parent. Tests should check the numbers and names, not the exact spacing.
+
 ### 9. Split layers
 
 As a user, I want to run L2/3 as one layer, split it to play with L2 and L3, and go back without losing either version.
@@ -482,7 +603,7 @@ As a user, I want to run L2/3 as one layer, split it to play with L2 and L3, and
 - 9.1 WHEN a layer is switched to `apart` with no other change, the flat network SHALL keep the same cell numbers, seeds and wires.
 - 9.2 WHEN a layer is switched to `apart` and back, the file SHALL be identical to the one before.
 - 9.3 WHEN a layer is `together`, everything in `sub` SHALL be kept and have no effect.
-- 9.4 WHEN a wire has `sub`, the library SHALL divide it by the splitting rule.
+- 9.4 WHEN a wire has `sub`, the library SHALL divide it by the splitting rule. The one exception is a one_to_one wire, which is E27.
 - 9.5 WHEN one copy of a chip overrides `layers/L23` with a new `mode`, only that copy SHALL change.
 - 9.6 WHEN something names a part of a layer that is `together`, the library SHALL use the fallback in the splitting rule and list it in `show`.
 
@@ -511,14 +632,14 @@ Each code gets one small file in `examples/broken/`, named after the code. The t
 | E17 | Rule `one_to_one` joins populations of different sizes |
 | E18 | Wire goes into an output pin or out of an input pin |
 | E19 | Wire reaches past a pin into a chip |
-| E20 | Wire to a pin sets `p` or `site` |
+| E20 | Wire from a device sets cells or p, or wire to a pin sets `p` or `site` |
 | E21 | `p_scale` pushes a landing’s probability above 1 |
 | E22 | Chip file cannot be found |
 | E23 | Chip contains itself |
 | E24 | `source` names a paper that is not in `references` |
 | E25 | Delay is always shorter than one time step |
 | E26 | Layer is apart but has fewer than two sublayers |
-| E27 | Wire with the one\_to\_one rule has a sub list |
+| E27 | Wire with the one_to_one rule has a sub list |
 | E28 | All sublayer shares of a population are 0 |
 
 A good message looks like this:
@@ -530,6 +651,13 @@ E08  examples/pair.col.json  wires/w1/to
 ```
 
 E15 also covers a wire whose `site` names a layer the dendrite cannot reach. A dendrite runs from the population’s own layer up to L1. Layers with custom names are not checked, because the library does not know their order.
+
+Some cases to get right:
+
+- **E19** is the code for requirement 6.4, a wire that names an inner population and not a pin.
+- **E16** does not apply to a wire from a device or a wire into a pin, since both leave out `p`.
+- **E01** also covers `NaN`, `Infinity` and a field written twice in one object. Python’s JSON reader accepts all three unless it is told not to.
+- **Several kinds at once:** a file with a misspelled field and a wire to nowhere must report both. So the checker works on the plain JSON data and does not stop when Pydantic rejects a file. `read` raises an error that carries the same list of problems.
 
 ## Example files
 
@@ -569,6 +697,13 @@ L6.inh,0.036,0.001,0.003,0.001,0.028,0.008,0.066,0.144,0.0196
 ```
 
 Every probability above zero becomes one wire, except the last column, which becomes the landings of the `sensory_in` pin.
+
+That gives 55 wires. The 8 by 8 part has 64 entries, and 9 of them are zero:
+
+- `L5.inh` to `L23.exc`, `L23.inh` and `L4.inh`
+- `L6.inh` to `L23.exc`, `L23.inh`, `L4.exc`, `L4.inh`, `L5.exc` and `L5.inh`
+
+The 0.0003 from `L5.inh` to `L4.exc` is small but not zero, so it counts as a wire.
 
 | Setting | Value | Where it comes from |
 | --- | --- | --- |
@@ -730,16 +865,18 @@ Build in this order. Each task ends with its tests passing on Windows and Linux,
 
 1. Set up the repo, the package, pytest and GitHub Actions for both systems. *Requirement 7*
 2. Write the data classes and reader, enough to load `pair`. *Requirements 1 and 4*
-3. Write saving, with the round-trip tests. *Requirement 2*
-4. Write the checker for a single file, with its broken examples. *Requirement 3*
-5. Write the size rule and match the table. *Requirement 5*
+3. Write saving and layout files, with the round-trip tests. *Requirement 2*
+4. Write the checker for a single file, with the broken examples for E01 to E16, E24 and E25. *Requirement 3*
+5. Write the size rule and match the table, then add E17. *Requirement 5*
 6. Write the script that generates `pd14`, and match the synapse counts.
 7. Write seeds and match the known answers. *Requirement 7*
-8. Load nested chips, then check pins, loops and overrides. *Requirement 6*
+8. Load nested chips, then check pins, loops and overrides, with E18 to E23. *Requirement 6*
 9. Write flattening, and match the `two-areas` numbers. *Requirements 6 and 7*
-10. Add split layers, and match the split-layers numbers. Requirement 9
+10. Add split layers with E26 to E28, and match the split-layers numbers. Requirement 9
 11. Write the command-line tool. *Requirement 8*
 12. Add the property tests, then export `col.schema.json` and a short README.
+
+Each error code arrives with the task that can test it, so no task ends with failing tests.
 
 If credits run low, stop after task 7. That leaves a complete library for single chips, and nesting and split layers can wait for January. The reader should still accept the layers and sub fields from task 2, so no file has to change later.
 
