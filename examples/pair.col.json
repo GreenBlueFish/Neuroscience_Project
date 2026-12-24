@@ -1,0 +1,20 @@
+{
+  "format": 1,
+  "name": "pair",
+  "n": 100,
+  "populations": [
+    {"id": "L5.exc", "kind": "pyramidal", "layer": "L5", "share": 4,
+     "model": {"name": "lif"}, "parts": 2},
+    {"id": "L5.pv", "kind": "pv", "layer": "L5", "share": 1,
+     "model": {"name": "lif"}}
+  ],
+  "wires": [
+    {"id": "w1", "from": "L5.exc", "to": "L5.pv", "p": 0.06,
+     "weight": {"dist": "gaussian", "mean": 87.8, "variance": 77.44,
+                "min": 0, "source": "potjans2014"},
+     "delay": 1.5}
+  ],
+  "references": {
+    "potjans2014": "Potjans and Diesmann, Cerebral Cortex 2014"
+  }
+}
