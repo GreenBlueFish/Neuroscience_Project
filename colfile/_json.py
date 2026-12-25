@@ -79,12 +79,54 @@ def _no_duplicate_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     return seen
 
 
+# Maximum container nesting we will parse. Deeper than any real chip file, and
+# shallow enough to reject pathological input deterministically on every
+# platform and Python version (the C parser's own recursion limit varies).
+MAX_DEPTH = 200
+
+
+def _check_depth(text: str) -> None:
+    """Reject input nested deeper than ``MAX_DEPTH`` before handing it to json.
+
+    Scans brackets outside of strings so the limit is enforced the same way on
+    every OS and interpreter, rather than relying on a ``RecursionError``.
+    """
+    depth = 0
+    offset = 0
+    in_string = False
+    escaped = False
+    for offset, ch in enumerate(text):
+        if in_string:
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == '"':
+                in_string = False
+            continue
+        if ch == '"':
+            in_string = True
+        elif ch in "[{":
+            depth += 1
+            if depth > MAX_DEPTH:
+                line, column = _line_col(text, offset)
+                raise JsonParseError(
+                    f"JSON is nested too deeply to parse (over {MAX_DEPTH} levels)",
+                    line,
+                    column,
+                )
+        elif ch in "]}":
+            if depth > 0:
+                depth -= 1
+
+
 def parse(text: str) -> Any:
     """Parse JSON text to plain data.
 
     Rejects ``NaN``/``Infinity``, overflowing numbers and duplicate object keys,
     and raises :class:`JsonParseError` with line and column on any failure.
     """
+    _check_depth(text)
     try:
         return json.loads(
             text,
