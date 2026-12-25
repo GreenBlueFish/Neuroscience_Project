@@ -1,17 +1,34 @@
-# Neuroscience_Project
+# Cortical column workbench
 
-Cortical column workbench. Stage 1 builds `colfile`, a small Python library that
-reads, checks, saves and flattens cortical-column model files (`*.col.json`),
-plus a command-line tool.
-
-See `docs/stage-1.md` for the source-of-truth spec and
-`.kiro/specs/colfile-stage-1/` for the requirements, design and task plan.
-
-## Development
+Stage 1 is `colfile`, a small Python library and command for cortical column files
+(`.col.json`). It reads, checks, saves and flattens them. It needs Python 3.11 or
+newer and nothing else. `docs/stage-1.md` says what every field and error code means.
 
 ```
 python -m pip install -e ".[dev]"
 python -m pytest
+colfile show examples/two-areas.col.json
 ```
 
-Requires Python 3.11 or newer.
+A chip is plain dicts and lists, the same shape as the file:
+
+```python
+from colfile import check, flatten, read, save
+
+chip = read("examples/pd14.col.json")
+chip["n"] = 1000
+print(check("examples/pd14.col.json", chip))      # check edits before saving
+network = flatten("examples/pd14.col.json", chip)
+save(chip, "examples/small.col.json")
+```
+
+| File | What it does |
+| --- | --- |
+| `fields.py` | The format, as tables. Add a field here and nowhere else |
+| `network.py` | Opens chips inside chips, checks them and flattens them |
+| `io.py` | Reads and saves |
+| `sizes.py`, `seeds.py`, `spread.py` | Cell counts, seeds, and means with variances |
+| `errors.py` | What a problem looks like |
+| `cli.py` | The `colfile` command |
+
+After changing `fields.py`, run `python examples/make_examples.py` to update the schema.

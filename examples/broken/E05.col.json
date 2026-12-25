@@ -1,8 +1,13 @@
 {
   "format": 1,
-  "name": "e05",
-  "n": "ten",
+  "name": "broken",
+  "n": 10,
   "populations": [
-    {"id": "a", "kind": "pv", "layer": "L5", "cells": 1}
+    {
+      "id": "a",
+      "kind": "pv",
+      "layer": "L5",
+      "cells": "ten"
+    }
   ]
 }

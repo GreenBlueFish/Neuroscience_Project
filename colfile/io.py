@@ -1,301 +1,183 @@
-"""Reading and saving chip files, plus layout files (tasks 2, 3, 8).
-
-Task 2 implements reading: parse with ``_json`` (line/column, no NaN/Infinity/
-duplicate keys), gate the format version, run the (empty) in-memory upgrade hook
-for older files, and build the :class:`~colfile.model.Chip`. Numbers keep their
-``int``/``float`` type (2.6) because ``_json`` returns them as-is and the model
-parses strictly.
-
-Reading is pure data loading: it never imports or runs code from the project
-folder (1.5). From task 4, ``read`` also runs the checker over the plain data
-before building the model; ``io`` may import ``check`` then, and ``check`` never
-imports ``io``.
-"""
-
-from __future__ import annotations
+"""Reading and saving. Nothing in a project folder is ever run or imported."""
 
 import json
+import math
 import os
+import re
 import tempfile
 from pathlib import Path
-from typing import Any, Callable
 
-from ._json import JsonParseError, parse
-from .check import check_data
-from .model import Chip
+from .errors import ChipError, Problem
+from .fields import CHIP
 
-
-class CheckError(ValueError):
-    """Raised by `read` when the checker finds problems; carries the list."""
-
-    def __init__(self, problems: list) -> None:
-        super().__init__(
-            f"{len(problems)} problem(s) found:\n"
-            + "\n".join(str(p) for p in problems)
-        )
-        self.problems = problems
-
-# The highest format version this library understands.
-CURRENT_FORMAT = 1
-
-# In-memory upgrade hook (1.4). Maps an older format version to a function that
-# upgrades the plain data by one step. Empty in format 1 — there is nothing to
-# upgrade yet. Tests inject a made-up upgrade to exercise the mechanism.
-_UPGRADES: dict[int, Callable[[dict[str, Any]], dict[str, Any]]] = {}
+FORMAT = 1
+UPGRADES = {}       # old format number -> function that returns the next format
 
 
-def _apply_upgrades(data: dict[str, Any]) -> dict[str, Any]:
-    """Upgrade older data in memory, one step at a time, until CURRENT_FORMAT.
+def read(path, allow_problems=False):
+    """Read a chip file into plain dicts and lists.
 
-    Leaves the file on disk untouched. Raises if a version cannot be reached.
+    Raises ChipError listing every problem. With `allow_problems`, unfinished work
+    opens too, and only a file that is not readable at all is refused.
     """
-    seen: set[int] = set()
-    while isinstance(data.get("format"), int) and data["format"] < CURRENT_FORMAT:
-        version = data["format"]
-        if version in seen:
-            raise ValueError(f"upgrade loop at format {version}")
-        seen.add(version)
-        upgrade = _UPGRADES.get(version)
-        if upgrade is None:
-            raise ValueError(
-                f"cannot read format {version}: this library understands "
-                f"format {CURRENT_FORMAT} and has no upgrade from {version}"
-            )
-        data = upgrade(data)
-    return data
+    from .network import check          # network.py uses load() below
 
-
-def read(path: str | Path) -> Chip:
-    """Read a chip file and return a :class:`Chip`.
-
-    Raises :class:`~colfile._json.JsonParseError` on malformed JSON (1.2, E01)
-    and ``ValueError`` when the format version is out of range (1.3, E02).
-    """
-    path = Path(path)
-    raw = path.read_bytes()
-    if raw.startswith(b"\xef\xbb\xbf"):
-        raise JsonParseError(
-            "file starts with a UTF-8 BOM; save it as UTF-8 without a BOM", 1, 1
-        )
-    try:
-        text = raw.decode("utf-8")
-    except UnicodeDecodeError as exc:
-        raise JsonParseError(
-            f"file is not valid UTF-8: {exc.reason}", 1, 1
-        ) from exc
-    data = parse(text)
-
-    version = data.get("format") if isinstance(data, dict) else None
-    if isinstance(version, int) and version > CURRENT_FORMAT:
-        raise ValueError(
-            f"this file needs format {version}, but this library understands "
-            f"format {CURRENT_FORMAT}"
-        )
-    if isinstance(version, int) and version < CURRENT_FORMAT:
-        data = _apply_upgrades(data)
-
-    # Run the checker over the plain data first; on any problem, raise an error
-    # carrying the full list (so unrelated problems surface together).
-    problems = check_data(data, path.name)
+    chip = load(path)
+    problems = [] if allow_problems else check(path, chip)
     if problems:
-        raise CheckError(problems)
-
-    return Chip.model_validate(data)
-
-
-# ---------------------------------------------------------------------------
-# Saving (Req 2)
-# ---------------------------------------------------------------------------
-
-def _to_json_bytes(data: Any) -> bytes:
-    """Serialise plain data to the canonical save bytes.
-
-    UTF-8, 2-space indent, ``\\n`` line ends on every OS, exactly one trailing
-    newline. ``json.dumps`` always emits ``\\n``; we encode to bytes ourselves so
-    no platform rewrites them to ``\\r\\n``.
-    """
-    text = json.dumps(data, ensure_ascii=False, indent=2)
-    return (text + "\n").encode("utf-8")
+        raise ChipError(problems)
+    return chip
 
 
-def _write_temp(tmp: Path, data: bytes) -> None:
-    """Write bytes to the temp file. Separated so tests can make it fail."""
-    with open(tmp, "wb") as handle:
-        handle.write(data)
-        handle.flush()
-        os.fsync(handle.fileno())
+def save(chip, path):
+    """Write a chip file. The old file stays whole if anything goes wrong."""
+    if not isinstance(chip, dict):
+        raise TypeError("a chip is a dict")
+    _write(CHIP.order(chip), path)
 
 
-def _atomic_write(path: Path, data: bytes) -> None:
-    """Write ``data`` to ``path`` atomically.
+def blank(name):
+    """A new chip with empty layers and the six standard pins."""
+    layers = [{"id": "L1"},
+              {"id": "L23", "label": "L2/3", "mode": "together",
+               "sublayers": [{"id": "L2", "share": 1}, {"id": "L3", "share": 2}]},
+              {"id": "L4"}, {"id": "L5"}, {"id": "L6"}]
+    pins = [{"id": f"{key}_in", "label": label, "dir": "in", "lands": []}
+            for key, label in (("sensory", "Sensory in"), ("lateral", "Lateral in"),
+                               ("top_down", "Top-down in"))]
+    pins += [{"id": f"{key}_out", "label": f"{label} out", "dir": "out"}
+             for key, label in (("l23", "L2/3"), ("l5", "L5"), ("l6", "L6"))]
+    return {"format": FORMAT, "name": name, "layers": layers, "populations": [], "wires": [],
+            "pins": pins}
 
-    Writes a **uniquely named** temp file in the same directory, then renames it
-    over the target (2.3). If writing or renaming fails, the old file is left
-    intact and only the temp file this call created is removed — a pre-existing
-    file that save did not create is never touched (2.3, uniqueness guard).
-    """
-    fd, tmp_name = tempfile.mkstemp(
-        dir=str(path.parent), prefix=path.name + ".", suffix=".tmp"
-    )
-    os.close(fd)  # reopen through our writer (so tests can intercept it)
-    tmp = Path(tmp_name)
+
+def layout_path(chip_path):
+    path = Path(chip_path)
+    return path.with_name(path.name.removesuffix(".json").removesuffix(".col") + ".layout.json")
+
+
+def read_layout(chip_path):
+    """Where each item sits on the canvas, as {id: [x, y]}. No file means no positions."""
+    path = layout_path(chip_path)
+    if not path.exists():
+        return {}
+    data = load(path)
+    positions = data.get("positions", {})
+    ok = isinstance(positions, dict) and all(
+        isinstance(xy, list) and len(xy) == 2 and all(type(v) in (int, float) for v in xy)
+        for xy in positions.values())
+    if not ok:
+        raise ChipError([Problem("E05", str(path), "positions", "Each position must be [x, y].")])
+    return positions
+
+
+def save_layout(positions, chip_path):
+    _write({"format": FORMAT, "positions": positions}, layout_path(chip_path))
+
+
+def _write(data, path):
+    path = Path(path)
+    text = json.dumps(data, ensure_ascii=False, indent=2, allow_nan=False) + "\n"
+    handle, temporary = tempfile.mkstemp(prefix=path.name, suffix=".tmp", dir=path.parent)
     try:
-        _write_temp(tmp, data)
-        os.replace(tmp, path)
+        with open(handle, "wb") as file:
+            file.write(text.encode("utf-8"))
+            file.flush()
+            os.fsync(file.fileno())     # on the disk before it takes the old name
+        if os.name == "posix":          # temporary files start out private
+            os.chmod(temporary, path.stat().st_mode if path.exists() else 0o644)
+        os.replace(temporary, path)
     except BaseException:
-        try:
-            if tmp.exists():
-                tmp.unlink()
-        except OSError:
-            pass
+        os.unlink(temporary)
         raise
 
 
-# Keys whose values are stored verbatim and may legitimately contain null.
-_PROTECTED_KEYS = frozenset({"ext", "sources", "readouts", "tasks"})
+def load(path):
+    """Read one JSON file of a known format. Its contents are not checked yet."""
+    def fail(code, where, message, fix=""):
+        raise ChipError([Problem(code, str(path), where, message, fix)])
 
-
-def _is_plugin_dict(value: Any) -> bool:
-    return (
-        isinstance(value, dict)
-        and isinstance(value.get("name"), str)
-        and value["name"].startswith("plugin:")
-    )
-
-
-def _prune_nulls(value: Any) -> Any:
-    """Drop keys whose value is None (None means 'remove', 4) but keep nulls
-    inside ext, reserved lists and plugin settings, which are stored verbatim.
-    """
-    if isinstance(value, dict):
-        out: dict[str, Any] = {}
-        for key, item in value.items():
-            if item is None:
-                continue  # None optional field => leave it out
-            if key in _PROTECTED_KEYS or _is_plugin_dict(item):
-                out[key] = item  # verbatim, keep any nulls inside
-            else:
-                out[key] = _prune_nulls(item)
-        return out
-    if isinstance(value, list):
-        return [_prune_nulls(item) for item in value]
-    return value
-
-
-def _reject_non_finite(value: Any, where: str = "") -> None:
-    """Raise a clear ValueError if any float is NaN or infinite (2, before disk)."""
-    if isinstance(value, float):
-        if value != value or value in (float("inf"), float("-inf")):
-            raise ValueError(
-                f"cannot save a non-finite number (NaN or infinity) at {where or 'root'}"
-            )
-    elif isinstance(value, dict):
-        for key, item in value.items():
-            _reject_non_finite(item, f"{where}/{key}" if where else str(key))
-    elif isinstance(value, list):
-        for i, item in enumerate(value):
-            _reject_non_finite(item, f"{where}[{i}]")
-
-
-def _dump_chip(chip: Chip) -> dict[str, Any]:
-    """Chip to plain data for saving: aliases, only set fields, document order.
-
-    ``exclude_unset`` drops built-in defaults that were never in the file; then
-    ``_prune_nulls`` drops fields set to None while keeping verbatim nulls. Field
-    declaration order is document order, and ``ext`` is the last field, so it is
-    written last. Spreads serialise through their own serializer.
-    """
-    raw = chip.model_dump(by_alias=True, exclude_unset=True)
-    return _prune_nulls(raw)
-
-
-def save(chip: Chip, path: str | Path) -> None:
-    """Save a chip file atomically with stable, cross-platform bytes (Req 2).
-
-    Refuses, before touching the disk, a chip that holds a non-finite number
-    anywhere (including ``ext``) or that would not load back as a valid chip.
-    """
-    path = Path(path)
-    data = _dump_chip(chip)
-    _reject_non_finite(data)              # (2) no NaN/inf, including ext
-    # (3) the full live state must be a valid chip; a field forced to a bad
-    # value (e.g. a plain dict where a Layer belongs) is caught here, before
-    # anything touches the disk.
-    Chip.model_validate(chip.model_dump(by_alias=True))
-    _atomic_write(path, _to_json_bytes(data))
-
-
-# ---------------------------------------------------------------------------
-# Layout files (Req 2.5)
-# ---------------------------------------------------------------------------
-
-def layout_path(chip_path: str | Path) -> Path:
-    """The layout file beside a chip file: ``<name>.layout.json``.
-
-    ``pair.col.json`` -> ``pair.layout.json`` (the ``.col`` suffix is dropped,
-    not kept as ``pair.col.layout.json``).
-    """
-    chip_path = Path(chip_path)
-    name = chip_path.name
-    if name.endswith(".col.json"):
-        base = name[: -len(".col.json")]
-    else:
-        base = chip_path.stem
-    return chip_path.with_name(f"{base}.layout.json")
-
-
-def read_layout(chip_path: str | Path) -> dict[str, list]:
-    """Read positions from ``<name>.layout.json``.
-
-    A missing layout file is not an error; it yields empty positions (2.5).
-    Raises a clear error for a file that is not UTF-8, is not an object, has a
-    bad or newer ``format``, or holds a position that is not two numbers.
-    """
-    lpath = layout_path(chip_path)
-    if not lpath.exists():
-        return {}
-    raw = lpath.read_bytes()
+    raw = Path(path).read_bytes()
     if raw.startswith(b"\xef\xbb\xbf"):
-        raise JsonParseError(
-            "layout file starts with a UTF-8 BOM; save it as UTF-8 without a BOM",
-            1,
-            1,
-        )
+        fail("E01", "", "The file starts with a byte order mark.", "Save it as UTF-8 without BOM.")
     try:
-        text = raw.decode("utf-8")
-    except UnicodeDecodeError as exc:
-        raise JsonParseError(
-            f"layout file is not valid UTF-8: {exc.reason}", 1, 1
-        ) from exc
-    data = parse(text)
+        data = parse(raw.decode("utf-8"))
+    except UnicodeDecodeError:
+        fail("E01", "", "The file is not UTF-8 text.", "Save it as UTF-8.")
+    except RecursionError:
+        fail("E01", "", "The brackets are nested too deeply to read.")
+    except json.JSONDecodeError as error:
+        fail("E01", f"line {error.lineno}, column {error.colno}", error.msg)
+
+    return to_current(data, path)
+
+
+def to_current(data, path):
+    """Upgrade an older format in memory, or say why the format cannot be read."""
+    def fail(code, where, message, fix=""):
+        raise ChipError([Problem(code, str(path), where, message, fix)])
+
     if not isinstance(data, dict):
-        raise ValueError(f"{lpath.name}: a layout file must be a JSON object")
-    version = data.get("format")
-    if version != CURRENT_FORMAT:
-        raise ValueError(
-            f"{lpath.name}: layout format must be {CURRENT_FORMAT}, got {version!r}"
-        )
-    positions = data.get("positions", {})
-    if not isinstance(positions, dict):
-        raise ValueError(f"{lpath.name}: `positions` must be an object")
-    for key, value in positions.items():
-        if (
-            not isinstance(value, list)
-            or len(value) != 2
-            or not all(isinstance(c, (int, float)) and not isinstance(c, bool)
-                       for c in value)
-        ):
-            raise ValueError(
-                f"{lpath.name}: position for {key!r} must be two numbers [x, y]"
-            )
-    return dict(positions)
+        fail("E05", "", "The file must hold one JSON object.")
+    if "format" not in data:
+        fail("E02", "format", '"format" is missing.', f'Add "format": {FORMAT}.')
+    if type(data["format"]) is not int:
+        fail("E05", "format", '"format" must be a whole number.')
+    while data["format"] in UPGRADES:
+        data = UPGRADES[data["format"]](data)
+    if data["format"] != FORMAT:
+        fail("E02", "format", f"This file needs format {data['format']}, and this version of "
+             f"colfile reads format {FORMAT}.")
+    return data
 
 
-def save_layout(positions: dict[str, list], chip_path: str | Path) -> None:
-    """Write positions to ``<name>.layout.json`` with the chip byte rules.
+# -- JSON, without the things Python's own reader lets through -----------------
 
-    Refuses a non-finite coordinate before touching the disk (2).
-    """
-    data = {"format": CURRENT_FORMAT, "positions": positions}
-    _reject_non_finite(data)
-    _atomic_write(layout_path(chip_path), _to_json_bytes(data))
+_TOKEN = re.compile(r'"(?:[^"\\]|\\.)*"|[{}\[\]:,]|[^\s{}\[\]:,"]+')
+
+
+def parse(text):
+    """Like json.loads, but refuses repeated fields and numbers that cannot be stored."""
+    def unique(pairs):
+        if len(dict(pairs)) != len(pairs):
+            raise ValueError
+        return dict(pairs)
+
+    def finite(word):
+        if not math.isfinite(float(word)):
+            raise ValueError
+        return float(word)
+
+    try:
+        return json.loads(text, object_pairs_hook=unique, parse_float=finite, parse_constant=finite)
+    except json.JSONDecodeError:
+        raise
+    except ValueError:
+        message, position = _find_fault(text)
+        raise json.JSONDecodeError(message, text, position) from None
+
+
+def _find_fault(text):
+    """Go through the text again to say exactly where it goes wrong."""
+    open_fields = []                    # the field names seen in each open bracket
+    tokens = list(_TOKEN.finditer(text))
+    for token, following in zip(tokens, tokens[1:] + [None]):
+        word = token.group()
+        if word in "{[":
+            open_fields.append(set())
+        elif word in "}]":
+            open_fields.pop()
+        elif word[0] == '"':
+            if following and following.group() == ":":
+                name = json.loads(word)
+                if name in open_fields[-1]:
+                    return f'"{name}" is written twice in one object', token.start()
+                open_fields[-1].add(name)
+        elif word not in (":", ",", "true", "false", "null"):
+            try:
+                good = math.isfinite(float(word)) and (not word.lstrip("-").isdigit() or int(word) is not None)
+            except (ValueError, OverflowError):
+                good = False
+            if not good:
+                return f"{word[:20]} is not a number that can be stored", token.start()
+    return "This is not valid JSON", 0

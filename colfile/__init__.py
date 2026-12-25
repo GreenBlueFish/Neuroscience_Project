@@ -1,20 +1,11 @@
-"""colfile — read, check, save and flatten cortical-column model files.
+"""Read, check, save and flatten cortical column files (.col.json)."""
 
-Stage 1 public API surface. Implementations arrive across the tasks; this module
-re-exports the stable entry points described in the design document.
-"""
+from .errors import ChipError, Problem
+from .io import blank, read, read_layout, save, save_layout
+from .network import check, flatten
+from .seeds import make_seed
+from .sizes import split_sizes, synapse_count
+from .spread import Spread
 
-from .check import Problem, check
-from .io import read, read_layout, save, save_layout
-
-__all__ = [
-    "__version__",
-    "check",
-    "Problem",
-    "read",
-    "save",
-    "read_layout",
-    "save_layout",
-]
-
-__version__ = "0.1.0"
+__all__ = ["ChipError", "Problem", "Spread", "blank", "check", "flatten", "make_seed", "read",
+           "read_layout", "save", "save_layout", "split_sizes", "synapse_count"]

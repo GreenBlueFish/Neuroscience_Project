@@ -1,291 +1,184 @@
-"""Task 4: the single-file checker (E01-E16, E24, E25). Tests first.
+"""Every mistake gives exactly one problem, with the right code."""
 
-The checker runs over plain JSON data, returns every problem as a list, and
-never crashes whatever it is given. Each broken example yields exactly its one
-code. (E17 is task 5; E18-E23 task 8; E26-E28 task 10.)
-"""
-
+import copy
 import json
 from pathlib import Path
 
 import pytest
-from hypothesis import given, settings
-from hypothesis import strategies as st
 
 from colfile import check
-from colfile.check import Problem
+from colfile.cli import main
 
-ROOT = Path(__file__).resolve().parent.parent
-EXAMPLES = ROOT / "examples"
-BROKEN = EXAMPLES / "broken"
+EXAMPLES = Path(__file__).parent.parent / "examples"
+BROKEN = sorted((EXAMPLES / "broken").glob("E*.col.json"))
 
-# Codes introduced by task 4 (each has one broken example file).
-TASK4_CODES = [
-    "E01", "E02", "E03", "E04", "E05", "E06", "E07", "E08", "E09",
-    "E10", "E11", "E12", "E13", "E14", "E15", "E16", "E24", "E25",
+BASE = {
+    "format": 1, "name": "x", "n": 10,
+    "layers": [{"id": "L5", "mode": "apart",
+                "sublayers": [{"id": "L5a", "share": 1}, {"id": "L5b", "share": 1}]}],
+    "populations": [{"id": "a", "kind": "pyramidal", "layer": "L5", "share": 1},
+                    {"id": "b", "kind": "pv", "layer": "L4", "share": 1}],
+    "devices": [{"id": "bg", "kind": "background", "rate": 8, "inputs": 10},
+                {"id": "rec", "kind": "recorder", "on": ["a", "b"], "what": "spikes"},
+                {"id": "probe", "kind": "probe", "on": "a@L5a", "cell": 0}],
+    "chips": [{"id": "c", "use": "pd14.col.json", "n": 500,
+               "overrides": [{"at": "L5.exc", "set": {"model": {"threshold": -45}}}]}],
+    "wires": [{"id": "w", "from": "a", "to": "b", "p": 0.1, "weight": 1, "delay": 1},
+              {"id": "v", "from": "bg", "to": "a", "weight": 1, "delay": 1},
+              {"id": "u", "from": "b", "to": "c/sensory_in", "weight": 1, "delay": 1}],
+    "pins": [{"id": "in", "dir": "in", "lands": [{"on": "a", "p": 0.1}, {"on": "c/sensory_in"}]},
+             {"id": "out", "dir": "out", "from": "a"}],
+    "run": {"step": 0.1}, "references": {},
+}
+GONE = object()
+
+
+def spread(**changes):
+    return {"dist": "gaussian", "mean": 1, "variance": 1} | changes
+
+
+# code or codes, then path = new value. Several changes can be given.
+CASES = [
+    ("", {}),
+    ("E05", {"format": True}), ("E05", {"format": "1"}), ("E02", {"format": 0}), ("E02", {"format": GONE}),
+    ("E04", {"name": GONE}), ("E05", {"label": 3}), ("E05", {"n": "500"}), ("E10", {"n": 0}),
+    ("E05", {"n": None}), ("E05", {"populations": None}), ("E05", {"wires": None}), ("E05", {"chips": "x"}),
+    ("E05", {"references": [1]}), ("E03", {"populaton": []}), ("", {"ext": {"any": [None]}, "sources": [None]}),
+    # populations
+    ("E04", {"populations.0.kind": GONE}), ("E10", {"populations.1.parts": 0}), ("E10", {"populations.1.share": 0}),
+    ("E05", {"populations.1.share": GONE, "populations.1.cells": "4"}), ("E05", {"populations.0.start_voltage": "x"}),
+    ("E12", {"populations.1.share": GONE}), ("E14", {"populations.0.parts": 1}), ("E09", {"populations.1.solver": "rk9"}),
+    ("E09", {"populations.0.model": {"name": "hh"}}), ("E03", {"populations.0.model": {"name": "lif", "treshold": 1}}),
+    ("E05", {"populations.0.model": {"name": "lif", "C": "250"}}), ("E04", {"populations.0.model": {"C": 250}}),
+    ("E05", {"populations.0.model": "lif"}), ("", {"populations.0.model": {"name": "plugin:x", "y": None}}),
+    ("E10", {"populations.0.model": {"name": "lif", "threshold": spread(variance=-1)}}),
+    ("E24", {"populations.0.model": {"name": "lif", "threshold": spread(source="z")}}),
+    ("E03", {"populations.0.dendrite": {"lenght": 5}}), ("E10", {"populations.0.dendrite": {"length": -5}}),
+    ("E05", {"populations.0.dendrite": {"coupling": True}}), ("", {"populations.0.dendrite": {"coupling": spread()}}),
+    ("E03", {"populations.0.sub": {"L5a": {"dendrit": {}}}}), ("E08", {"populations.0.sub": {"L9": {}}}),
+    ("E10", {"populations.0.sub": {"L5a": {"share": -1}}}), ("", {"populations.0.sub": {"L5b": {"share": 0}}}),
+    # layers
+    ("E09", {"layers.0.mode": "split"}), ("E03", {"layers.0.mod": "apart"}), ("E10", {"layers.0.sublayers.0.share": -1}),
+    ("E07", {"layers.0.sublayers.0.id": "L5b", "devices.2.on": "a@L5b"}),
+    # devices
+    ("E04", {"devices.0.rate": GONE}), ("E03", {"devices.0.rte": 1}), ("E09", {"devices.0.kind": "laser"}),
+    ("E05", {"devices.0.rate": "8"}), ("E10", {"devices.0.rate": -8}), ("E07", {"devices.1.id": "a"}),
+    ("E06", {"devices.1.id": "a/b"}), ("E08", {"devices.1.on": ["ghost"]}), ("E08", {"devices.2.on": "a@L9"}),
+    ("E10", {"devices.2.cell": 99}), ("", {"devices.1.on": ["c/L5.exc"]}), ("E08", {"devices.1.on": ["c/ghost"]}),
+    # pins
+    ("E09", {"pins.0.dir": "up"}), ("E08", {"pins.0.lands.0.on": "ghost"}), ("E10", {"pins.0.lands.0.p": 2}),
+    ("E03", {"pins.0.lnds": []}), ("E04", {"pins.0.lands.0.p": GONE}), ("E07", {"pins.0.id": "b"}),
+    ("E08", {"pins.1.from": "ghost"}), ("E20", {"pins.0.lands.1.p": 0.1}), ("E18", {"pins.0.lands.1.on": "c/l5_out"}),
+    ("E18", {"pins.1.from": "c/sensory_in"}), ("", {"pins.1.from": GONE}), ("", {"pins.0.lands": []}),
+    # chips
+    ("E04", {"chips.0.use": GONE}), ("E03", {"chips.0.nn": 3}), ("E07", {"chips.0.id": "a", "wires.2": GONE, "pins.0": GONE}),
+    ("E22", {"chips.0.use": "ghost.col.json"}), ("E22", {"chips.0.use": "..\\examples\\pd14.col.json"}),
+    ("E04", {"chips.0.overrides.0.at": GONE}), ("E08", {"chips.0.overrides.0.at": "L5.ex"}),
+    ("E08", {"chips.0.overrides.0.at": "layers/L9"}), ("E03", {"chips.0.overrides.0.set": {"modle": {}}}),
+    ("E03", {"chips.0.overrides.0.set": {"model": {"tresh": 1}}}), ("E10", {"chips.0.overrides.0.set": {"parts": 0}}),
+    ("E14", {"chips.0.overrides.0.set": {"parts": 1}}), ("", {"chips.0.overrides.0.set": {"cells": 5}}),
+    # run and defaults
+    ("E03", {"run.stp": 1}), ("E05", {"run.step": "0.1"}), ("E10", {"run.step": 0}), ("E03", {"defaults": {"wires": {}}}),
+    ("E03", {"defaults": {"wire": {"wieght": 3}}}), ("E10", {"defaults": {"wire": {"p": 5}}}),
+    ("", {"defaults": {"wire": {"p": 0.1, "weight": 1, "delay": 1.5}}, "wires.0.p": GONE, "wires.0.weight": GONE,
+          "wires.0.delay": GONE}),
+    ("", {"defaults": {"population": {"parts": 2}}, "wires.0.site": {"distance": 0.5}}),
+    # wires
+    ("E03", {"wires.0.wieght": 3, "wires.0.weight": GONE}), ("E05", {"wires.0.weight": None}), ("E07", {"wires.0.id": "a"}),
+    ("E05", {"wires.0.synapse": None}), ("E05", {"wires.0.site": None}), ("E05", {"wires.0.self": "no"}),
+    ("E05", {"wires.0.p": "lots"}), ("E10", {"wires.0.p": 10**400}), ("E10", {"wires.0.cells": "random_multi", "wires.0.p": 1}),
+    ("E05", {"wires.0.cells": "fixed_in", "wires.0.count": 1.5}), ("E10", {"wires.0.cells": "fixed_in", "wires.0.count": -1}),
+    ("", {"wires.0.cells": "fixed_in", "wires.0.count": 0}), ("E16", {"wires.0.cells": "fixed_in"}),
+    ("E08", {"wires.0.from": "a@L9"}), ("", {"wires.0.from": "a@L5a"}), ("E08", {"wires.0.to": "rec"}),
+    ("E08", {"wires.1.from": "rec"}), ("E08", {"wires.2.to": "zz/in"}), ("E08", {"wires.2.to": "c/ghost"}),
+    ("E19", {"wires.2.to": "c/d/in"}), ("E18", {"wires.0.from": "in"}), ("E20", {"wires.2.site": "soma"}),
+    ("E21", {"wires.2.p_scale": 50}), ("E03", {"wires.0.p_scale": 2}), ("E05", {"wires.0.sub": "x"}),
+    ("E03", {"wires.0.sub": [{"from": "L5a", "pp": 1}]}), ("E08", {"wires.0.sub": [{"from": "L9"}]}), ("E04", {"wires.0.sub": [{"p": 1}]}),
+    ("E03", {"wires.1.site": {"layr": "L1"}}), ("E04", {"wires.1.site": {}}), ("E10", {"wires.1.site": {"distance": 3}}),
+    ("E15", {"wires.1.site": {"layer": "L6"}}), ("E15", {"wires.1.site": {"layer": "thalamus"}}), ("", {"wires.1.site": {"layer": "L1"}}),
+    ("E15", {"wires.1.to": "a@L5a", "wires.1.site": {"layer": "L5b"}}), ("", {"wires.1.to": "a@L5b", "wires.1.site": {"layer": "L5a"}}),
+    ("E09", {"wires.0.synapse": {"shape": "square", "tau": 1}}), ("E04", {"wires.0.synapse": {"shape": "alpha"}}),
+    ("E04", {"wires.0.short_term": {}}), ("E09", {"wires.0.learning": {"rule": "hebb"}}), ("", {"wires.0.learning": "none"}),
+    ("E10", {"wires.0.short_term": {"rule": "depress_facilitate", "U": 2, "tau_recover": 1, "tau_facilitate": 0}}),
+    ("E05 E08", {"wires.0.to": "ghost", "wires.0.synapse": {"shape": [1], "tau": 1}}),
+    # spreads
+    ("E04", {"wires.0.weight": {"mean": 1, "variance": 1}}), ("E05", {"wires.0.weight": spread(dist=[1])}),
+    ("E09", {"wires.0.weight": spread(dist="uniform")}), ("E05", {"wires.0.weight": spread(source=3)}),
+    ("E24", {"wires.0.delay": spread(min=0.1, source="z")}), ("", {"wires.0.weight": spread(source="estimate")}),
+    ("E05", {"wires.0.weight": spread(data={"mean": "x", "variance": 1})}),
+    ("", {"wires.0.weight": spread(mean=0, min=4.7)}), ("E11", {"wires.0.weight": spread(mean=0, min=4.8)}),
+    ("E11", {"wires.0.weight": spread(mean=0, max=-4.8)}), ("E11", {"wires.0.weight": spread(min=3, max=2)}),
+    ("E11", {"wires.0.weight": spread(variance=0, min=2)}), ("", {"wires.0.weight": spread(variance=0, min=1)}),
+    ("E25", {"wires.0.delay": spread(mean=0.05, variance=0.0001, max=0.09)}), ("E25", {"wires.0.delay": spread(mean=0.05, variance=0)}),
+    ("", {"wires.0.delay": spread(mean=0.05, min=0.1)}),
 ]
 
 
-def codes(problems):
-    return sorted({p.code for p in problems})
-
-
-# ---- each broken example gives exactly its code ---------------------------
-
-@pytest.mark.parametrize("code", TASK4_CODES)
-def test_broken_example_gives_only_its_code(code):
-    path = BROKEN / f"{code}.col.json"
-    assert path.exists(), f"missing broken example {path.name}"
-    problems = check(path)
-    assert codes(problems) == [code], (
-        f"{code}.col.json gave {codes(problems)}"
-    )
-
-
-# ---- Problem shape (3.2) --------------------------------------------------
-
-def test_problem_has_code_file_path_message_fix():
-    problems = check(BROKEN / "E08.col.json")
-    p = problems[0]
-    assert p.code and p.file and p.path and p.message
-    rendered = str(p)
-    assert p.code in rendered and p.path in rendered
-
-
-# ---- 3.1 several problems reported at once --------------------------------
-
-def test_several_problems_reported_at_once(tmp_path):
-    # A misspelled top-level field (E03) and a wire to nowhere (E08).
-    f = tmp_path / "m.col.json"
-    f.write_text(
-        json.dumps({
-            "format": 1, "name": "x", "n": 10,
-            "populatons": [],  # misspelled -> E03
-            "populations": [{"id": "a", "kind": "pv", "layer": "L5", "share": 1}],
-            "wires": [{"id": "w", "from": "a", "to": "ghost", "weight": 1,
-                       "delay": 1, "p": 0.1}],
-        }),
-        encoding="utf-8",
-    )
-    cs = codes(check(f))
-    assert "E03" in cs and "E08" in cs
-
-
-# ---- 3.3 unknown field suggests the closest name --------------------------
-
-def test_unknown_field_suggests_closest_name(tmp_path):
-    f = tmp_path / "s.col.json"
-    f.write_text('{"format": 1, "name": "x", "populaton": []}', encoding="utf-8")
-    problems = [p for p in check(f) if p.code == "E03"]
-    assert problems
-    assert "populations" in problems[0].fix
-
-
-# ---- 3.4 never flagged for size -------------------------------------------
-
-def test_large_network_is_not_flagged(tmp_path):
-    f = tmp_path / "big.col.json"
-    f.write_text(
-        json.dumps({"format": 1, "name": "x", "n": 9_000_000_000,
-                    "populations": [{"id": "a", "kind": "pv", "layer": "L5",
-                                     "share": 1}]}),
-        encoding="utf-8",
-    )
-    assert check(f) == []
-
-
-# ---- E02 variants ---------------------------------------------------------
-
-@pytest.mark.parametrize("fmt", [None, 0, -1, 2, 99])
-def test_format_missing_or_out_of_range_is_e02(tmp_path, fmt):
-    body = {"name": "x"}
-    if fmt is not None:
-        body["format"] = fmt
-    f = tmp_path / "f.col.json"
-    f.write_text(json.dumps(body), encoding="utf-8")
-    assert "E02" in codes(check(f))
-
-
-# ---- E05 wrong type, including true / "1" / null --------------------------
-
-@pytest.mark.parametrize("value", [True, "1", 1.5])
-def test_wrong_type_for_n_is_e05(tmp_path, value):
-    f = tmp_path / "t.col.json"
-    f.write_text(json.dumps({"format": 1, "name": "x", "n": value}),
-                 encoding="utf-8")
-    cs = codes(check(f))
-    assert "E05" in cs
-
-
-def test_null_is_e05_outside_ext(tmp_path):
-    f = tmp_path / "t.col.json"
-    f.write_text('{"format": 1, "name": "x", "n": null}', encoding="utf-8")
-    assert "E05" in codes(check(f))
-
-
-def test_null_is_allowed_inside_ext_reserved_and_plugin(tmp_path):
-    f = tmp_path / "t.col.json"
-    f.write_text(
-        json.dumps({
-            "format": 1, "name": "x", "n": 1,
-            "ext": {"anything": None},
-            "sources": [None],
-            "populations": [{"id": "a", "kind": "pv", "layer": "L5", "share": 1,
-                             "model": {"name": "plugin:x", "opt": None}}],
-        }),
-        encoding="utf-8",
-    )
-    assert check(f) == []
-
-
-# ---- one mistake, one problem ---------------------------------------------
-
-def test_wrong_type_does_not_also_trigger_e04_or_e10(tmp_path):
-    # p is text, not a number: E05 only, not also E16/E10.
-    f = tmp_path / "o.col.json"
-    f.write_text(
-        json.dumps({
-            "format": 1, "name": "x", "n": 10,
-            "populations": [{"id": "a", "kind": "pv", "layer": "L5", "share": 1}],
-            "wires": [{"id": "w", "from": "a", "to": "a", "p": "lots",
-                       "weight": 1, "delay": 1}],
-        }),
-        encoding="utf-8",
-    )
-    cs = codes(check(f))
-    assert cs == ["E05"], cs
+def change(chip, changes):
+    # Deletions from lists come last, so the numbers in the paths stay right.
+    for path, value in sorted(changes.items(), key=lambda pair: pair[1] is GONE):
+        *parents, last = [int(key) if key.isdigit() else key for key in path.split(".")]
+        place = chip
+        for key in parents:
+            place = place[key]
+        if value is GONE:
+            del place[last]
+        else:
+            place[last] = value
 
-
-# ---- E11 worked cases (4.4) -----------------------------------------------
-
-def _chip_with_weight_range(tmp_path, mean, variance, mn=None, mx=None):
-    weight = {"dist": "gaussian", "mean": mean, "variance": variance}
-    if mn is not None:
-        weight["min"] = mn
-    if mx is not None:
-        weight["max"] = mx
-    body = {
-        "format": 1, "name": "x", "n": 10,
-        "populations": [{"id": "a", "kind": "pv", "layer": "L5", "share": 1}],
-        "wires": [{"id": "w", "from": "a", "to": "a", "p": 0.1,
-                   "weight": weight, "delay": 1}],
-    }
-    f = tmp_path / "e11.col.json"
-    f.write_text(json.dumps(body), encoding="utf-8")
-    return f
 
+def problems(chip):
+    return check(EXAMPLES / "test.col.json", chip)
 
-def test_e11_min_4_7_passes(tmp_path):
-    f = _chip_with_weight_range(tmp_path, 0, 1, mn=4.7)
-    assert "E11" not in codes(check(f))
 
+@pytest.mark.parametrize("codes, changes", CASES, ids=lambda v: v if isinstance(v, str) else ", ".join(v) or "nothing")
+def test_one_mistake_one_problem(codes, changes):
+    chip = copy.deepcopy(BASE)
+    change(chip, changes)
+    assert sorted(p.code for p in problems(chip)) == codes.split()
 
-def test_e11_min_4_8_fails(tmp_path):
-    f = _chip_with_weight_range(tmp_path, 0, 1, mn=4.8)
-    assert "E11" in codes(check(f))
 
+@pytest.mark.parametrize("file", BROKEN, ids=lambda f: f.name[:3])
+def test_broken_examples(file, capsys):
+    assert [p.code for p in check(file)] == [file.name[:3]]
+    assert main(["check", str(file)]) == 1
+    assert file.name[:3] in capsys.readouterr().out
 
-def test_e11_zero_variance_mean_outside_range(tmp_path):
-    f = _chip_with_weight_range(tmp_path, 100, 0, mn=0, mx=50)
-    assert "E11" in codes(check(f))
 
+def test_there_is_a_broken_example_for_every_code():
+    assert [f.name[:3] for f in BROKEN] == [f"E{i:02}" for i in range(1, 29)]
 
-def test_e11_zero_variance_mean_inside_range_ok(tmp_path):
-    f = _chip_with_weight_range(tmp_path, 25, 0, mn=0, mx=50)
-    assert "E11" not in codes(check(f))
 
+def test_3_1_all_problems_at_once():
+    chip = copy.deepcopy(BASE)
+    change(chip, {"populations.0.shaer": 1, "wires.0.to": "ghost"})
+    assert [p.code for p in problems(chip)] == ["E03", "E08"]
 
-def test_e11_only_min_or_only_max(tmp_path):
-    # Only a min far above the mean -> almost never reached.
-    f = _chip_with_weight_range(tmp_path, 0, 1, mn=10)
-    assert "E11" in codes(check(f))
 
+def test_3_2_and_3_3_message(tmp_path):
+    chip = json.loads((EXAMPLES / "pair.col.json").read_text("utf-8"))
+    chip["wires"][0]["to"] = "L5.pvv"
+    assert str(check("pair.col.json", chip)[0]) == (
+        'E08  pair.col.json  wires/w1/to\n'
+        '     "L5.pvv" does not exist in this chip.\n'
+        '     Did you mean "L5.pv"?')
 
-# ---- E08 must not fire for a path into an inner chip ----------------------
 
-def test_e08_not_reported_for_inner_chip_path(tmp_path):
-    f = tmp_path / "inner.col.json"
-    f.write_text(
-        json.dumps({
-            "format": 1, "name": "x", "n": 10,
-            "populations": [{"id": "a", "kind": "pv", "layer": "L5", "share": 1}],
-            "chips": [{"id": "col1", "use": "other.col.json"}],
-            "wires": [{"id": "w", "from": "a", "to": "col1/sensory_in",
-                       "weight": 1, "delay": 1, "p": 0.1}],
-        }),
-        encoding="utf-8",
-    )
-    assert "E08" not in codes(check(f))
+def test_3_4_never_complains_about_size():
+    assert problems(copy.deepcopy(BASE) | {"n": 2**80}) == []
 
 
-# ---- checking inside loose dicts: synapse / short_term / learning ---------
+def test_6_2_reports_the_full_loop(tmp_path):
+    for name, use in ("a", "b"), ("b", "c"), ("c", "a"):
+        (tmp_path / f"{name}.col.json").write_text(json.dumps(
+            {"format": 1, "name": name, "chips": [{"id": "x", "use": f"{use}.col.json"}]}))
+    [problem] = check(tmp_path / "a.col.json")
+    assert problem.code == "E23"
+    assert "a.col.json > b.col.json > c.col.json > a.col.json" in problem.message
 
-def _wire_chip(tmp_path, **wire_extra):
-    body = {
-        "format": 1, "name": "x", "n": 10,
-        "populations": [{"id": "a", "kind": "pv", "layer": "L5", "share": 1}],
-        "wires": [{"id": "w", "from": "a", "to": "a", "p": 0.1, "weight": 1,
-                   "delay": 1, **wire_extra}],
-    }
-    f = tmp_path / "w.col.json"
-    f.write_text(json.dumps(body), encoding="utf-8")
-    return f
 
-
-def test_synapse_unknown_shape_is_e09(tmp_path):
-    f = _wire_chip(tmp_path, synapse={"shape": "square", "tau": 0.5})
-    assert codes(check(f)) == ["E09"]
-
-
-def test_synapse_missing_setting_is_e04(tmp_path):
-    f = _wire_chip(tmp_path, synapse={"shape": "exponential"})
-    assert codes(check(f)) == ["E04"]
-
-
-def test_short_term_bad_U_is_e10(tmp_path):
-    f = _wire_chip(tmp_path, short_term={
-        "rule": "depress_facilitate", "U": 2, "tau_recover": 800,
-        "tau_facilitate": 0})
-    assert codes(check(f)) == ["E10"]
-
-
-def test_learning_unknown_rule_is_e09(tmp_path):
-    f = _wire_chip(tmp_path, learning={"rule": "hebbian"})
-    assert codes(check(f)) == ["E09"]
-
-
-def test_short_term_none_text_is_ok(tmp_path):
-    f = _wire_chip(tmp_path, short_term="none", learning="none")
-    assert check(f) == []
-
-
-def test_learning_plugin_settings_kept_loose(tmp_path):
-    f = _wire_chip(tmp_path, learning={"rule": "plugin:fancy", "whatever": 1})
-    assert check(f) == []
-
-
-# ---- samples and pair give no problems ------------------------------------
-
-def test_pair_has_no_problems():
-    assert check(EXAMPLES / "pair.col.json") == []
-
-
-# ---- never crashes, whatever JSON it is given (Hypothesis) ----------------
-
-_json_values = st.recursive(
-    st.none() | st.booleans() | st.integers() | st.floats(allow_nan=False, allow_infinity=False)
-    | st.text(),
-    lambda children: st.lists(children, max_size=4)
-    | st.dictionaries(st.text(max_size=6), children, max_size=4),
-    max_leaves=20,
-)
-
-
-@settings(max_examples=200, deadline=None)
-@given(data=_json_values)
-def test_check_never_crashes_on_arbitrary_data(tmp_path_factory, data):
-    f = tmp_path_factory.mktemp("fuzz") / "x.col.json"
-    f.write_text(json.dumps(data), encoding="utf-8")
-    result = check(f)
-    assert isinstance(result, list)
-    assert all(isinstance(p, Problem) for p in result)
+def test_problems_in_an_inner_file_are_reported_once(tmp_path):
+    (tmp_path / "in.col.json").write_text(json.dumps(
+        {"format": 1, "name": "in", "populations": [{"id": "a", "kind": "pvv", "layer": "L5", "cells": 1}]}))
+    chip = {"format": 1, "name": "out", "chips": [{"id": i, "use": "in.col.json"} for i in "xyz"]}
+    assert [p.code for p in check(tmp_path / "out.col.json", chip)] == ["E09"]

@@ -1,9 +1,14 @@
 {
   "format": 1,
-  "name": "e03",
+  "name": "broken",
   "n": 10,
-  "populatons": [],
   "populations": [
-    {"id": "a", "kind": "pv", "layer": "L5", "share": 1}
+    {
+      "id": "a",
+      "kind": "pv",
+      "layer": "L5",
+      "shaer": 1,
+      "share": 1
+    }
   ]
 }

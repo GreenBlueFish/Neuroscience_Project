@@ -54,7 +54,7 @@ saves through the library
 ### Tools
 
 - Python 3.11 or newer, installed with pip from one pyproject.toml using setuptools
-- Pydantic 2 for the data classes and the JSON Schema
+- A chip is plain dicts and lists, checked against one set of tables in `fields.py`
 - pytest and Hypothesis for tests
 - GitHub Actions running Windows and Ubuntu
 - No other packages needed to use the library
@@ -63,12 +63,13 @@ saves through the library
 
 ```text
 colfile/
-  model.py      data classes for the format
+  fields.py     the format as tables, and the built-in defaults
+  network.py    opens nested chips, checks and flattens them
   io.py         read and save
-  check.py      all rules and error messages
-  sizes.py      splitting n between populations
-  flatten.py    nested chips to one network
+  sizes.py      cells and synapse counts
   seeds.py      stable seeds
+  spread.py     mean and variance
+  errors.py     what a problem looks like
   cli.py        command-line tool
 schema/col.schema.json
 examples/
@@ -148,7 +149,7 @@ A number field takes a plain number or a spread:
 
 Whole-number fields such as `n`, `cells` and `parts` take plain numbers only.
 
-`defaults` is an object with up to three keys, `population`, `wire` and `dendrite`. Each one holds the same fields as the item it fills in, without `id`, `from` or `to`.
+`defaults` is an object with up to three keys, `population`, `wire` and `dendrite`. Each one holds the same fields as the item it fills in, without `id`, `from`, `to` or `sub`.
 
 `references` is an object that maps a short key to a line of text about the paper.
 
@@ -202,7 +203,7 @@ A file may leave out any model or dendrite setting. Flattening then fills in the
 | `dendrite` | `length` 500, `diameter` 2, `membrane_resistance` 12500, `inner_resistance` 50, `membrane_capacitance` 0.8 | Estimate |
 | `dendrite` | `coupling` is `auto`, and `rest` is the cell’s own resting voltage | Rule |
 
-Resting voltage means `E_leak` for `lif` and `v_rest` for `izhikevich`. Capacitance is in pF, times are in ms and voltages in mV. Keep all of these in one table in `model.py`, so they are easy to change.
+Resting voltage means `E_leak` for `lif` and `v_rest` for `izhikevich`. Capacitance is in pF, times are in ms and voltages in mV. All of these are in one table in `fields.py`, so they are easy to change.
 
 ### Dendrite
 
@@ -463,6 +464,8 @@ For a population that is not split, the group and the population have the same p
 
 Each flat population also has `effect`, either `excites` or `inhibits`, taken from its `kind`. The engine needs it because weights are always positive.
 
+A part of a split layer also has `own_seeds`, the settings it changed itself, which use the part’s path for their seeds. When a resting voltage has a spread, a dendrite’s `rest` and the `start_voltage` that follow it are written as `"resting"`, meaning the same draw as that cell’s resting voltage. A wire from a device has `cells` set to `all`.
+
 ### Seeds
 
 Every random choice gets its own seed, made from the run seed, the item’s path and the field name. Adding a wire then changes nothing about the others.
@@ -485,7 +488,7 @@ Stage 1 only makes seeds. **Note for stage 2:** the C++ engine must bring its ow
 
 ## Requirements
 
-These use Kiro’s own pattern, a user story followed by WHEN and SHALL lines. Each line should have at least one test that names its number.
+Each group is a user story followed by WHEN and SHALL lines. Each line should have at least one test that names its number.
 
 ### 1. Reading
 
@@ -496,6 +499,7 @@ As a user, I want to open a chip file and trust that nothing was lost or guessed
 - 1.3 WHEN `format` is newer than the library knows, the library SHALL refuse the file and say which version it needs.
 - 1.4 WHEN `format` is older, the library SHALL upgrade the object in memory and leave the file alone.
 - 1.5 The library SHALL never run or import code from a project folder.
+- 1.6 WHEN a file is readable but has problems, `read(path, allow_problems=True)` SHALL return the chip anyway, so unfinished work can be saved and reopened. Plain `read(path)` SHALL still raise.
 
 Format 1 is the first version, so 1.4 has nothing to upgrade yet. Build the hook with an empty list of upgrades, and test it with a made-up upgrade inside the test. A `format` below 1 is E02.
 
@@ -657,7 +661,11 @@ Some cases to get right:
 - **E19** is the code for requirement 6.4, a wire that names an inner population and not a pin.
 - **E16** does not apply to a wire from a device or a wire into a pin, since both leave out `p`.
 - **E01** also covers `NaN`, `Infinity` and a field written twice in one object. Python’s JSON reader accepts all three unless it is told not to.
-- **Several kinds at once:** a file with a misspelled field and a wire to nowhere must report both. So the checker works on the plain JSON data and does not stop when Pydantic rejects a file. `read` raises an error that carries the same list of problems.
+- **Several kinds at once:** a file with a misspelled field and a wire to nowhere must report both. So the checker works on the plain JSON data and does not stop at the first problem. `read` raises an error that carries the same list of problems.
+- **Defaults count:** a field supplied by `defaults` is not missing, and the content of `defaults` is checked like the item it fills in.
+- **Paths use ids:** a problem’s path names the item’s id, such as `wires/w1/to`. The position in the list is used only when the item has no usable id.
+- **E25 for a spread:** it applies when `max` is below one time step, or when the variance is 0 and the mean is below one step.
+- **Lowest values for E10:** `n`, `cells` and `parts` are at least 1, `count` and `inputs` are at least 0, and `step` is above 0.
 
 ## Example files
 
@@ -763,7 +771,7 @@ This tests the switch, a divided wire, and two versions of one chip side by side
 
 ## Tests and known answers
 
-The numbers here were computed separately from any Kiro code. A test that disagrees means the code is wrong, so Kiro must not edit them to make a test pass.
+The numbers here were computed separately from the code. A test that disagrees means the code is wrong, so never edit them to make a test pass.
 
 ### Sizes for pd14
 
@@ -878,42 +886,7 @@ Build in this order. Each task ends with its tests passing on Windows and Linux,
 
 Each error code arrives with the task that can test it, so no task ends with failing tests.
 
-If credits run low, stop after task 7. That leaves a complete library for single chips, and nesting and split layers can wait for January. The reader should still accept the layers and sub fields from task 2, so no file has to change later.
-
-## Handing this to Kiro
-
-Kiro [can build a spec from an existing file](https://kiro.dev/docs/specs/best-practices/), so there is no need to retype any of this.
-
-1. Make an empty GitHub repo and open it in Kiro.
-2. Save this document as Markdown at `docs/stage-1.md`.
-3. Save the rules below as `.kiro/steering/rules.md`, so Kiro sees them in every session.
-4. Start a spec session and paste the prompt.
-5. Read the requirements and design it writes before letting it build. Compare them with this document, above all the known answers.
-6. Run one task at a time, and look at the tests before starting the next.
-
-### Rules file
-
-```text
-- docs/stage-1.md is the source of truth. If something is unclear, ask.
-- Write the tests for a task before its code.
-- Never change a known answer or a broken example to make a test pass.
-- Never add a size limit or a size warning.
-- Never run or import code from a project folder.
-- No packages beyond the ones listed in the spec.
-- Everything must work on Windows and Linux. Use pathlib for paths.
-- Do not start simulation, drawing or plug-ins. Those are later stages.
-```
-
-### Prompt
-
-```text
-#stage-1.md Generate a spec from it. Keep its requirement numbers, error
-codes, field names and known answers exactly as written. Do not add features.
-List anything unclear or contradictory before writing the design.
-```
-
 ## Sources
 
 - [Potjans and Diesmann, The cell-type specific cortical microcircuit](https://pmc.ncbi.nlm.nih.gov/articles/PMC3920768): counts, probabilities, weights, delays and cell settings. These were read through an extracted summary, so check them against Table 5 before relying on pd14.
-- [Kiro, best practices for specs](https://kiro.dev/docs/specs/best-practices/) and [feature specs](https://kiro.dev/docs/specs/feature-specs/): read as search excerpts
 - [Design report](https://claude.ai/artifact/A3BS19TmJuvAMttVFThhvk): the design this stage belongs to

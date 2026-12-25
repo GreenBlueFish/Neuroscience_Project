@@ -1,0 +1,11 @@
+{
+  "format": 1,
+  "name": "broken",
+  "n": 10,
+  "chips": [
+    {
+      "id": "c",
+      "use": "missing.col.json"
+    }
+  ]
+}

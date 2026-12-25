@@ -1,0 +1,947 @@
+{
+  "format": 1,
+  "name": "pd14",
+  "label": "Potjans and Diesmann column",
+  "notes": "Estimates: E_leak, start voltages, all dendrite settings, the L2 to L3 ratio of 1 to 2, p for lateral_in and top_down_in, and every spread whose source says estimate. The rest is from the paper.",
+  "n": 77169,
+  "defaults": {
+    "population": {
+      "model": {
+        "name": "lif",
+        "C": 250,
+        "tau_m": 10,
+        "E_leak": -65,
+        "threshold": -50,
+        "reset": -65,
+        "refractory": 2
+      },
+      "start_voltage": {
+        "dist": "gaussian",
+        "mean": -65,
+        "variance": 25,
+        "source": "estimate"
+      }
+    },
+    "wire": {
+      "cells": "random_multi",
+      "weight": {
+        "dist": "gaussian",
+        "mean": 87.8,
+        "variance": 77.44,
+        "min": 0,
+        "source": "potjans2014"
+      },
+      "delay": {
+        "dist": "gaussian",
+        "mean": 1.5,
+        "variance": 0.5625,
+        "min": 0.1,
+        "source": "potjans2014"
+      },
+      "synapse": {
+        "shape": "exponential",
+        "tau": 0.5
+      }
+    }
+  },
+  "layers": [
+    {
+      "id": "L23",
+      "label": "L2/3",
+      "mode": "together",
+      "sublayers": [
+        {
+          "id": "L2",
+          "share": 1
+        },
+        {
+          "id": "L3",
+          "share": 2
+        }
+      ]
+    }
+  ],
+  "populations": [
+    {
+      "id": "L23.exc",
+      "kind": "pyramidal",
+      "layer": "L23",
+      "share": 20683
+    },
+    {
+      "id": "L23.inh",
+      "kind": "inhibitory",
+      "layer": "L23",
+      "share": 5834
+    },
+    {
+      "id": "L4.exc",
+      "kind": "stellate",
+      "layer": "L4",
+      "share": 21915
+    },
+    {
+      "id": "L4.inh",
+      "kind": "inhibitory",
+      "layer": "L4",
+      "share": 5479
+    },
+    {
+      "id": "L5.exc",
+      "kind": "pyramidal",
+      "layer": "L5",
+      "share": 4850
+    },
+    {
+      "id": "L5.inh",
+      "kind": "inhibitory",
+      "layer": "L5",
+      "share": 1065
+    },
+    {
+      "id": "L6.exc",
+      "kind": "pyramidal",
+      "layer": "L6",
+      "share": 14395
+    },
+    {
+      "id": "L6.inh",
+      "kind": "inhibitory",
+      "layer": "L6",
+      "share": 2948
+    }
+  ],
+  "devices": [
+    {
+      "id": "background.L23.exc",
+      "kind": "background",
+      "rate": 8,
+      "inputs": 1600
+    },
+    {
+      "id": "background.L23.inh",
+      "kind": "background",
+      "rate": 8,
+      "inputs": 1500
+    },
+    {
+      "id": "background.L4.exc",
+      "kind": "background",
+      "rate": 8,
+      "inputs": 2100
+    },
+    {
+      "id": "background.L4.inh",
+      "kind": "background",
+      "rate": 8,
+      "inputs": 1900
+    },
+    {
+      "id": "background.L5.exc",
+      "kind": "background",
+      "rate": 8,
+      "inputs": 2000
+    },
+    {
+      "id": "background.L5.inh",
+      "kind": "background",
+      "rate": 8,
+      "inputs": 1900
+    },
+    {
+      "id": "background.L6.exc",
+      "kind": "background",
+      "rate": 8,
+      "inputs": 2900
+    },
+    {
+      "id": "background.L6.inh",
+      "kind": "background",
+      "rate": 8,
+      "inputs": 2100
+    }
+  ],
+  "wires": [
+    {
+      "id": "background.L23.exc-to-L23.exc",
+      "from": "background.L23.exc",
+      "to": "L23.exc"
+    },
+    {
+      "id": "background.L23.inh-to-L23.inh",
+      "from": "background.L23.inh",
+      "to": "L23.inh"
+    },
+    {
+      "id": "background.L4.exc-to-L4.exc",
+      "from": "background.L4.exc",
+      "to": "L4.exc"
+    },
+    {
+      "id": "background.L4.inh-to-L4.inh",
+      "from": "background.L4.inh",
+      "to": "L4.inh"
+    },
+    {
+      "id": "background.L5.exc-to-L5.exc",
+      "from": "background.L5.exc",
+      "to": "L5.exc"
+    },
+    {
+      "id": "background.L5.inh-to-L5.inh",
+      "from": "background.L5.inh",
+      "to": "L5.inh"
+    },
+    {
+      "id": "background.L6.exc-to-L6.exc",
+      "from": "background.L6.exc",
+      "to": "L6.exc"
+    },
+    {
+      "id": "background.L6.inh-to-L6.inh",
+      "from": "background.L6.inh",
+      "to": "L6.inh"
+    },
+    {
+      "id": "L23.exc-to-L23.exc",
+      "from": "L23.exc",
+      "to": "L23.exc",
+      "p": 0.101
+    },
+    {
+      "id": "L23.inh-to-L23.exc",
+      "from": "L23.inh",
+      "to": "L23.exc",
+      "p": 0.169,
+      "weight": {
+        "dist": "gaussian",
+        "mean": 351.2,
+        "variance": 1233.4144,
+        "min": 0,
+        "source": "estimate"
+      },
+      "delay": {
+        "dist": "gaussian",
+        "mean": 0.8,
+        "variance": 0.16,
+        "min": 0.1,
+        "source": "potjans2014"
+      }
+    },
+    {
+      "id": "L4.exc-to-L23.exc",
+      "from": "L4.exc",
+      "to": "L23.exc",
+      "p": 0.044,
+      "weight": {
+        "dist": "gaussian",
+        "mean": 175.6,
+        "variance": 308.3536,
+        "min": 0,
+        "source": "estimate"
+      }
+    },
+    {
+      "id": "L4.inh-to-L23.exc",
+      "from": "L4.inh",
+      "to": "L23.exc",
+      "p": 0.082,
+      "weight": {
+        "dist": "gaussian",
+        "mean": 351.2,
+        "variance": 1233.4144,
+        "min": 0,
+        "source": "estimate"
+      },
+      "delay": {
+        "dist": "gaussian",
+        "mean": 0.8,
+        "variance": 0.16,
+        "min": 0.1,
+        "source": "potjans2014"
+      }
+    },
+    {
+      "id": "L5.exc-to-L23.exc",
+      "from": "L5.exc",
+      "to": "L23.exc",
+      "p": 0.032
+    },
+    {
+      "id": "L6.exc-to-L23.exc",
+      "from": "L6.exc",
+      "to": "L23.exc",
+      "p": 0.008
+    },
+    {
+      "id": "L23.exc-to-L23.inh",
+      "from": "L23.exc",
+      "to": "L23.inh",
+      "p": 0.135
+    },
+    {
+      "id": "L23.inh-to-L23.inh",
+      "from": "L23.inh",
+      "to": "L23.inh",
+      "p": 0.137,
+      "weight": {
+        "dist": "gaussian",
+        "mean": 351.2,
+        "variance": 1233.4144,
+        "min": 0,
+        "source": "estimate"
+      },
+      "delay": {
+        "dist": "gaussian",
+        "mean": 0.8,
+        "variance": 0.16,
+        "min": 0.1,
+        "source": "potjans2014"
+      }
+    },
+    {
+      "id": "L4.exc-to-L23.inh",
+      "from": "L4.exc",
+      "to": "L23.inh",
+      "p": 0.032
+    },
+    {
+      "id": "L4.inh-to-L23.inh",
+      "from": "L4.inh",
+      "to": "L23.inh",
+      "p": 0.052,
+      "weight": {
+        "dist": "gaussian",
+        "mean": 351.2,
+        "variance": 1233.4144,
+        "min": 0,
+        "source": "estimate"
+      },
+      "delay": {
+        "dist": "gaussian",
+        "mean": 0.8,
+        "variance": 0.16,
+        "min": 0.1,
+        "source": "potjans2014"
+      }
+    },
+    {
+      "id": "L5.exc-to-L23.inh",
+      "from": "L5.exc",
+      "to": "L23.inh",
+      "p": 0.075
+    },
+    {
+      "id": "L6.exc-to-L23.inh",
+      "from": "L6.exc",
+      "to": "L23.inh",
+      "p": 0.004
+    },
+    {
+      "id": "L23.exc-to-L4.exc",
+      "from": "L23.exc",
+      "to": "L4.exc",
+      "p": 0.008
+    },
+    {
+      "id": "L23.inh-to-L4.exc",
+      "from": "L23.inh",
+      "to": "L4.exc",
+      "p": 0.006,
+      "weight": {
+        "dist": "gaussian",
+        "mean": 351.2,
+        "variance": 1233.4144,
+        "min": 0,
+        "source": "estimate"
+      },
+      "delay": {
+        "dist": "gaussian",
+        "mean": 0.8,
+        "variance": 0.16,
+        "min": 0.1,
+        "source": "potjans2014"
+      }
+    },
+    {
+      "id": "L4.exc-to-L4.exc",
+      "from": "L4.exc",
+      "to": "L4.exc",
+      "p": 0.05
+    },
+    {
+      "id": "L4.inh-to-L4.exc",
+      "from": "L4.inh",
+      "to": "L4.exc",
+      "p": 0.135,
+      "weight": {
+        "dist": "gaussian",
+        "mean": 351.2,
+        "variance": 1233.4144,
+        "min": 0,
+        "source": "estimate"
+      },
+      "delay": {
+        "dist": "gaussian",
+        "mean": 0.8,
+        "variance": 0.16,
+        "min": 0.1,
+        "source": "potjans2014"
+      }
+    },
+    {
+      "id": "L5.exc-to-L4.exc",
+      "from": "L5.exc",
+      "to": "L4.exc",
+      "p": 0.007
+    },
+    {
+      "id": "L5.inh-to-L4.exc",
+      "from": "L5.inh",
+      "to": "L4.exc",
+      "p": 0.0003,
+      "weight": {
+        "dist": "gaussian",
+        "mean": 351.2,
+        "variance": 1233.4144,
+        "min": 0,
+        "source": "estimate"
+      },
+      "delay": {
+        "dist": "gaussian",
+        "mean": 0.8,
+        "variance": 0.16,
+        "min": 0.1,
+        "source": "potjans2014"
+      }
+    },
+    {
+      "id": "L6.exc-to-L4.exc",
+      "from": "L6.exc",
+      "to": "L4.exc",
+      "p": 0.045
+    },
+    {
+      "id": "L23.exc-to-L4.inh",
+      "from": "L23.exc",
+      "to": "L4.inh",
+      "p": 0.069
+    },
+    {
+      "id": "L23.inh-to-L4.inh",
+      "from": "L23.inh",
+      "to": "L4.inh",
+      "p": 0.003,
+      "weight": {
+        "dist": "gaussian",
+        "mean": 351.2,
+        "variance": 1233.4144,
+        "min": 0,
+        "source": "estimate"
+      },
+      "delay": {
+        "dist": "gaussian",
+        "mean": 0.8,
+        "variance": 0.16,
+        "min": 0.1,
+        "source": "potjans2014"
+      }
+    },
+    {
+      "id": "L4.exc-to-L4.inh",
+      "from": "L4.exc",
+      "to": "L4.inh",
+      "p": 0.079
+    },
+    {
+      "id": "L4.inh-to-L4.inh",
+      "from": "L4.inh",
+      "to": "L4.inh",
+      "p": 0.16,
+      "weight": {
+        "dist": "gaussian",
+        "mean": 351.2,
+        "variance": 1233.4144,
+        "min": 0,
+        "source": "estimate"
+      },
+      "delay": {
+        "dist": "gaussian",
+        "mean": 0.8,
+        "variance": 0.16,
+        "min": 0.1,
+        "source": "potjans2014"
+      }
+    },
+    {
+      "id": "L5.exc-to-L4.inh",
+      "from": "L5.exc",
+      "to": "L4.inh",
+      "p": 0.003
+    },
+    {
+      "id": "L6.exc-to-L4.inh",
+      "from": "L6.exc",
+      "to": "L4.inh",
+      "p": 0.106
+    },
+    {
+      "id": "L23.exc-to-L5.exc",
+      "from": "L23.exc",
+      "to": "L5.exc",
+      "p": 0.1
+    },
+    {
+      "id": "L23.inh-to-L5.exc",
+      "from": "L23.inh",
+      "to": "L5.exc",
+      "p": 0.062,
+      "weight": {
+        "dist": "gaussian",
+        "mean": 351.2,
+        "variance": 1233.4144,
+        "min": 0,
+        "source": "estimate"
+      },
+      "delay": {
+        "dist": "gaussian",
+        "mean": 0.8,
+        "variance": 0.16,
+        "min": 0.1,
+        "source": "potjans2014"
+      }
+    },
+    {
+      "id": "L4.exc-to-L5.exc",
+      "from": "L4.exc",
+      "to": "L5.exc",
+      "p": 0.051
+    },
+    {
+      "id": "L4.inh-to-L5.exc",
+      "from": "L4.inh",
+      "to": "L5.exc",
+      "p": 0.006,
+      "weight": {
+        "dist": "gaussian",
+        "mean": 351.2,
+        "variance": 1233.4144,
+        "min": 0,
+        "source": "estimate"
+      },
+      "delay": {
+        "dist": "gaussian",
+        "mean": 0.8,
+        "variance": 0.16,
+        "min": 0.1,
+        "source": "potjans2014"
+      }
+    },
+    {
+      "id": "L5.exc-to-L5.exc",
+      "from": "L5.exc",
+      "to": "L5.exc",
+      "p": 0.083
+    },
+    {
+      "id": "L5.inh-to-L5.exc",
+      "from": "L5.inh",
+      "to": "L5.exc",
+      "p": 0.373,
+      "weight": {
+        "dist": "gaussian",
+        "mean": 351.2,
+        "variance": 1233.4144,
+        "min": 0,
+        "source": "estimate"
+      },
+      "delay": {
+        "dist": "gaussian",
+        "mean": 0.8,
+        "variance": 0.16,
+        "min": 0.1,
+        "source": "potjans2014"
+      }
+    },
+    {
+      "id": "L6.exc-to-L5.exc",
+      "from": "L6.exc",
+      "to": "L5.exc",
+      "p": 0.02
+    },
+    {
+      "id": "L23.exc-to-L5.inh",
+      "from": "L23.exc",
+      "to": "L5.inh",
+      "p": 0.055
+    },
+    {
+      "id": "L23.inh-to-L5.inh",
+      "from": "L23.inh",
+      "to": "L5.inh",
+      "p": 0.027,
+      "weight": {
+        "dist": "gaussian",
+        "mean": 351.2,
+        "variance": 1233.4144,
+        "min": 0,
+        "source": "estimate"
+      },
+      "delay": {
+        "dist": "gaussian",
+        "mean": 0.8,
+        "variance": 0.16,
+        "min": 0.1,
+        "source": "potjans2014"
+      }
+    },
+    {
+      "id": "L4.exc-to-L5.inh",
+      "from": "L4.exc",
+      "to": "L5.inh",
+      "p": 0.026
+    },
+    {
+      "id": "L4.inh-to-L5.inh",
+      "from": "L4.inh",
+      "to": "L5.inh",
+      "p": 0.002,
+      "weight": {
+        "dist": "gaussian",
+        "mean": 351.2,
+        "variance": 1233.4144,
+        "min": 0,
+        "source": "estimate"
+      },
+      "delay": {
+        "dist": "gaussian",
+        "mean": 0.8,
+        "variance": 0.16,
+        "min": 0.1,
+        "source": "potjans2014"
+      }
+    },
+    {
+      "id": "L5.exc-to-L5.inh",
+      "from": "L5.exc",
+      "to": "L5.inh",
+      "p": 0.06
+    },
+    {
+      "id": "L5.inh-to-L5.inh",
+      "from": "L5.inh",
+      "to": "L5.inh",
+      "p": 0.316,
+      "weight": {
+        "dist": "gaussian",
+        "mean": 351.2,
+        "variance": 1233.4144,
+        "min": 0,
+        "source": "estimate"
+      },
+      "delay": {
+        "dist": "gaussian",
+        "mean": 0.8,
+        "variance": 0.16,
+        "min": 0.1,
+        "source": "potjans2014"
+      }
+    },
+    {
+      "id": "L6.exc-to-L5.inh",
+      "from": "L6.exc",
+      "to": "L5.inh",
+      "p": 0.009
+    },
+    {
+      "id": "L23.exc-to-L6.exc",
+      "from": "L23.exc",
+      "to": "L6.exc",
+      "p": 0.016
+    },
+    {
+      "id": "L23.inh-to-L6.exc",
+      "from": "L23.inh",
+      "to": "L6.exc",
+      "p": 0.007,
+      "weight": {
+        "dist": "gaussian",
+        "mean": 351.2,
+        "variance": 1233.4144,
+        "min": 0,
+        "source": "estimate"
+      },
+      "delay": {
+        "dist": "gaussian",
+        "mean": 0.8,
+        "variance": 0.16,
+        "min": 0.1,
+        "source": "potjans2014"
+      }
+    },
+    {
+      "id": "L4.exc-to-L6.exc",
+      "from": "L4.exc",
+      "to": "L6.exc",
+      "p": 0.021
+    },
+    {
+      "id": "L4.inh-to-L6.exc",
+      "from": "L4.inh",
+      "to": "L6.exc",
+      "p": 0.017,
+      "weight": {
+        "dist": "gaussian",
+        "mean": 351.2,
+        "variance": 1233.4144,
+        "min": 0,
+        "source": "estimate"
+      },
+      "delay": {
+        "dist": "gaussian",
+        "mean": 0.8,
+        "variance": 0.16,
+        "min": 0.1,
+        "source": "potjans2014"
+      }
+    },
+    {
+      "id": "L5.exc-to-L6.exc",
+      "from": "L5.exc",
+      "to": "L6.exc",
+      "p": 0.057
+    },
+    {
+      "id": "L5.inh-to-L6.exc",
+      "from": "L5.inh",
+      "to": "L6.exc",
+      "p": 0.02,
+      "weight": {
+        "dist": "gaussian",
+        "mean": 351.2,
+        "variance": 1233.4144,
+        "min": 0,
+        "source": "estimate"
+      },
+      "delay": {
+        "dist": "gaussian",
+        "mean": 0.8,
+        "variance": 0.16,
+        "min": 0.1,
+        "source": "potjans2014"
+      }
+    },
+    {
+      "id": "L6.exc-to-L6.exc",
+      "from": "L6.exc",
+      "to": "L6.exc",
+      "p": 0.04
+    },
+    {
+      "id": "L6.inh-to-L6.exc",
+      "from": "L6.inh",
+      "to": "L6.exc",
+      "p": 0.225,
+      "weight": {
+        "dist": "gaussian",
+        "mean": 351.2,
+        "variance": 1233.4144,
+        "min": 0,
+        "source": "estimate"
+      },
+      "delay": {
+        "dist": "gaussian",
+        "mean": 0.8,
+        "variance": 0.16,
+        "min": 0.1,
+        "source": "potjans2014"
+      }
+    },
+    {
+      "id": "L23.exc-to-L6.inh",
+      "from": "L23.exc",
+      "to": "L6.inh",
+      "p": 0.036
+    },
+    {
+      "id": "L23.inh-to-L6.inh",
+      "from": "L23.inh",
+      "to": "L6.inh",
+      "p": 0.001,
+      "weight": {
+        "dist": "gaussian",
+        "mean": 351.2,
+        "variance": 1233.4144,
+        "min": 0,
+        "source": "estimate"
+      },
+      "delay": {
+        "dist": "gaussian",
+        "mean": 0.8,
+        "variance": 0.16,
+        "min": 0.1,
+        "source": "potjans2014"
+      }
+    },
+    {
+      "id": "L4.exc-to-L6.inh",
+      "from": "L4.exc",
+      "to": "L6.inh",
+      "p": 0.003
+    },
+    {
+      "id": "L4.inh-to-L6.inh",
+      "from": "L4.inh",
+      "to": "L6.inh",
+      "p": 0.001,
+      "weight": {
+        "dist": "gaussian",
+        "mean": 351.2,
+        "variance": 1233.4144,
+        "min": 0,
+        "source": "estimate"
+      },
+      "delay": {
+        "dist": "gaussian",
+        "mean": 0.8,
+        "variance": 0.16,
+        "min": 0.1,
+        "source": "potjans2014"
+      }
+    },
+    {
+      "id": "L5.exc-to-L6.inh",
+      "from": "L5.exc",
+      "to": "L6.inh",
+      "p": 0.028
+    },
+    {
+      "id": "L5.inh-to-L6.inh",
+      "from": "L5.inh",
+      "to": "L6.inh",
+      "p": 0.008,
+      "weight": {
+        "dist": "gaussian",
+        "mean": 351.2,
+        "variance": 1233.4144,
+        "min": 0,
+        "source": "estimate"
+      },
+      "delay": {
+        "dist": "gaussian",
+        "mean": 0.8,
+        "variance": 0.16,
+        "min": 0.1,
+        "source": "potjans2014"
+      }
+    },
+    {
+      "id": "L6.exc-to-L6.inh",
+      "from": "L6.exc",
+      "to": "L6.inh",
+      "p": 0.066
+    },
+    {
+      "id": "L6.inh-to-L6.inh",
+      "from": "L6.inh",
+      "to": "L6.inh",
+      "p": 0.144,
+      "weight": {
+        "dist": "gaussian",
+        "mean": 351.2,
+        "variance": 1233.4144,
+        "min": 0,
+        "source": "estimate"
+      },
+      "delay": {
+        "dist": "gaussian",
+        "mean": 0.8,
+        "variance": 0.16,
+        "min": 0.1,
+        "source": "potjans2014"
+      }
+    }
+  ],
+  "pins": [
+    {
+      "id": "sensory_in",
+      "label": "Sensory in",
+      "dir": "in",
+      "lands": [
+        {
+          "on": "L4.exc",
+          "p": 0.0983
+        },
+        {
+          "on": "L4.inh",
+          "p": 0.0619
+        },
+        {
+          "on": "L6.exc",
+          "p": 0.0512
+        },
+        {
+          "on": "L6.inh",
+          "p": 0.0196
+        }
+      ]
+    },
+    {
+      "id": "lateral_in",
+      "label": "Lateral in",
+      "dir": "in",
+      "lands": [
+        {
+          "on": "L23.exc",
+          "p": 0.05
+        },
+        {
+          "on": "L23.inh",
+          "p": 0.05
+        }
+      ]
+    },
+    {
+      "id": "top_down_in",
+      "label": "Top-down in",
+      "dir": "in",
+      "lands": [
+        {
+          "on": "L23.exc",
+          "site": {
+            "layer": "L1"
+          },
+          "p": 0.05
+        },
+        {
+          "on": "L5.exc",
+          "site": {
+            "layer": "L1"
+          },
+          "p": 0.05
+        }
+      ]
+    },
+    {
+      "id": "l23_out",
+      "label": "L2/3 out",
+      "dir": "out",
+      "from": "L23.exc"
+    },
+    {
+      "id": "l5_out",
+      "label": "L5 out",
+      "dir": "out",
+      "from": "L5.exc"
+    },
+    {
+      "id": "l6_out",
+      "label": "L6 out",
+      "dir": "out",
+      "from": "L6.exc"
+    }
+  ],
+  "references": {
+    "potjans2014": "Potjans and Diesmann, The cell-type specific cortical microcircuit, Cerebral Cortex 2014"
+  }
+}

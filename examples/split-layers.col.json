@@ -1,0 +1,31 @@
+{
+  "format": 1,
+  "name": "split-layers",
+  "label": "One column whole, one with L2/3 split",
+  "chips": [
+    {
+      "id": "whole",
+      "use": "pd14.col.json",
+      "n": 500
+    },
+    {
+      "id": "split",
+      "use": "pd14.col.json",
+      "n": 500,
+      "overrides": [
+        {
+          "at": "layers/L23",
+          "set": {
+            "mode": "apart"
+          }
+        },
+        {
+          "at": "L23.exc-to-L23.exc",
+          "set": {
+            "sub": []
+          }
+        }
+      ]
+    }
+  ]
+}

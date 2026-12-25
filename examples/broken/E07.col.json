@@ -1,9 +1,19 @@
 {
   "format": 1,
-  "name": "e07",
+  "name": "broken",
   "n": 10,
   "populations": [
-    {"id": "a", "kind": "pv", "layer": "L5", "share": 1},
-    {"id": "a", "kind": "pv", "layer": "L5", "share": 1}
+    {
+      "id": "a",
+      "kind": "pv",
+      "layer": "L5",
+      "share": 1
+    },
+    {
+      "id": "a",
+      "kind": "pv",
+      "layer": "L5",
+      "share": 1
+    }
   ]
 }

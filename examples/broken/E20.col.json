@@ -1,0 +1,31 @@
+{
+  "format": 1,
+  "name": "broken",
+  "n": 10,
+  "populations": [
+    {
+      "id": "a",
+      "kind": "pv",
+      "layer": "L5",
+      "share": 1
+    }
+  ],
+  "devices": [
+    {
+      "id": "d",
+      "kind": "background",
+      "rate": 8,
+      "inputs": 10
+    }
+  ],
+  "wires": [
+    {
+      "id": "w",
+      "from": "d",
+      "to": "a",
+      "p": 0.1,
+      "weight": 1,
+      "delay": 1
+    }
+  ]
+}

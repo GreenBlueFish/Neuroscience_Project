@@ -1,0 +1,158 @@
+{
+  "format": 1,
+  "name": "two-areas",
+  "label": "Two areas and the thalamus",
+  "notes": "Estimates: p of 0.1, and every weight and delay between the areas.",
+  "defaults": {
+    "wire": {
+      "weight": {
+        "dist": "gaussian",
+        "mean": 87.8,
+        "variance": 77.44,
+        "min": 0,
+        "source": "estimate"
+      },
+      "delay": {
+        "dist": "gaussian",
+        "mean": 1.5,
+        "variance": 0.5625,
+        "min": 0.1,
+        "source": "estimate"
+      }
+    }
+  },
+  "populations": [
+    {
+      "id": "relay_first",
+      "kind": "relay_first",
+      "layer": "thalamus",
+      "cells": 50
+    },
+    {
+      "id": "relay_higher",
+      "kind": "relay_higher",
+      "layer": "thalamus",
+      "cells": 50
+    },
+    {
+      "id": "trn",
+      "kind": "reticular",
+      "layer": "thalamus",
+      "cells": 50
+    }
+  ],
+  "devices": [
+    {
+      "id": "senses",
+      "kind": "stimulator",
+      "pattern": "spikes",
+      "start": 100,
+      "length": 50,
+      "size": 100
+    }
+  ],
+  "chips": [
+    {
+      "id": "area1",
+      "use": "pd14.col.json",
+      "n": 500
+    },
+    {
+      "id": "area2",
+      "use": "pd14.col.json",
+      "n": 500
+    }
+  ],
+  "wires": [
+    {
+      "id": "w1",
+      "from": "senses",
+      "to": "relay_first"
+    },
+    {
+      "id": "w2",
+      "from": "relay_first",
+      "to": "area1/sensory_in"
+    },
+    {
+      "id": "w3",
+      "from": "area1/l6_out",
+      "to": "relay_first",
+      "p": 0.1
+    },
+    {
+      "id": "w4",
+      "from": "area1/l6_out",
+      "to": "trn",
+      "p": 0.1
+    },
+    {
+      "id": "w5",
+      "from": "relay_first",
+      "to": "trn",
+      "p": 0.1
+    },
+    {
+      "id": "w6",
+      "from": "trn",
+      "to": "relay_first",
+      "p": 0.1,
+      "weight": {
+        "dist": "gaussian",
+        "mean": 351.2,
+        "variance": 1233.4144,
+        "min": 0,
+        "source": "estimate"
+      },
+      "delay": {
+        "dist": "gaussian",
+        "mean": 0.8,
+        "variance": 0.16,
+        "min": 0.1,
+        "source": "estimate"
+      }
+    },
+    {
+      "id": "w7",
+      "from": "area1/l5_out",
+      "to": "relay_higher",
+      "p": 0.1
+    },
+    {
+      "id": "w8",
+      "from": "relay_higher",
+      "to": "area2/top_down_in"
+    },
+    {
+      "id": "w9",
+      "from": "area2/l6_out",
+      "to": "relay_higher",
+      "p": 0.1
+    },
+    {
+      "id": "w10",
+      "from": "trn",
+      "to": "relay_higher",
+      "p": 0.1,
+      "weight": {
+        "dist": "gaussian",
+        "mean": 351.2,
+        "variance": 1233.4144,
+        "min": 0,
+        "source": "estimate"
+      },
+      "delay": {
+        "dist": "gaussian",
+        "mean": 0.8,
+        "variance": 0.16,
+        "min": 0.1,
+        "source": "estimate"
+      }
+    },
+    {
+      "id": "w11",
+      "from": "area1/l23_out",
+      "to": "area2/sensory_in"
+    }
+  ]
+}

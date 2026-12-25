@@ -1,0 +1,29 @@
+{
+  "format": 1,
+  "name": "broken",
+  "n": 10,
+  "populations": [
+    {
+      "id": "a",
+      "kind": "pv",
+      "layer": "L5",
+      "share": 1
+    }
+  ],
+  "chips": [
+    {
+      "id": "c",
+      "use": "../pd14.col.json"
+    }
+  ],
+  "wires": [
+    {
+      "id": "w",
+      "from": "a",
+      "to": "c/L5.exc",
+      "p": 0.1,
+      "weight": 1,
+      "delay": 1
+    }
+  ]
+}

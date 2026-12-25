@@ -1,13 +1,29 @@
 {
   "format": 1,
-  "name": "e08",
+  "name": "broken",
   "n": 10,
   "populations": [
-    {"id": "L5.exc", "kind": "pyramidal", "layer": "L5", "share": 1, "parts": 2},
-    {"id": "L5.pv", "kind": "pv", "layer": "L5", "share": 1}
+    {
+      "id": "a",
+      "kind": "pv",
+      "layer": "L5",
+      "share": 1
+    },
+    {
+      "id": "b",
+      "kind": "pv",
+      "layer": "L5",
+      "share": 1
+    }
   ],
   "wires": [
-    {"id": "w1", "from": "L5.exc", "to": "L5.pvv", "p": 0.06,
-     "weight": 1, "delay": 1}
+    {
+      "id": "w",
+      "from": "a",
+      "to": "bb",
+      "p": 0.1,
+      "weight": 1,
+      "delay": 1
+    }
   ]
 }

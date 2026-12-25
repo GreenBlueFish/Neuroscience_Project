@@ -1,8 +1,14 @@
 {
   "format": 1,
-  "name": "e14",
+  "name": "broken",
   "n": 10,
   "populations": [
-    {"id": "a", "kind": "pyramidal", "layer": "L5", "share": 1, "parts": 1}
+    {
+      "id": "a",
+      "kind": "pyramidal",
+      "layer": "L5",
+      "share": 1,
+      "parts": 1
+    }
   ]
 }
