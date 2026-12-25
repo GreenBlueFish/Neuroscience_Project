@@ -24,6 +24,7 @@ from pydantic import (
     StrictInt,
     StrictStr,
     field_validator,
+    model_serializer,
 )
 
 # A real number: a strict int or a strict float, never a bool or a string.
@@ -114,11 +115,28 @@ class Spread(_Base):
             update={"mean": self.data.mean, "variance": self.data.variance}
         )
 
+    @model_serializer
+    def _serialize(self) -> dict[str, Any]:
+        """Always include `dist`; write only set, non-null fields (no nulls).
+
+        Used both for the top-level save tree and for nested spreads, so a
+        spread anywhere in the file keeps `dist` and never emits a null.
+        """
+        out: dict[str, Any] = {"dist": self.dist}
+        for name in ("mean", "variance", "min", "max", "source", "data"):
+            if name in self.model_fields_set:
+                value = getattr(self, name)
+                if value is None:
+                    continue
+                if name == "data" and isinstance(value, SpreadData):
+                    out[name] = value.model_dump()
+                else:
+                    out[name] = value
+        return out
+
     def dump(self) -> dict[str, Any]:
         """Serialise for saving: always include `dist`, never write a null."""
-        out = self.model_dump(exclude_none=True)
-        out["dist"] = self.dist  # always present, even if defaulted
-        return out
+        return self._serialize()
 
 
 # A number field is either a plain number or a spread (4.1).

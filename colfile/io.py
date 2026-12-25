@@ -14,6 +14,8 @@ imports ``io``.
 
 from __future__ import annotations
 
+import json
+import os
 from pathlib import Path
 from typing import Any, Callable
 
@@ -77,3 +79,102 @@ def read(path: str | Path) -> Chip:
 
     # Task 4 will run the checker over `data` here before building the model.
     return Chip.model_validate(data)
+
+
+# ---------------------------------------------------------------------------
+# Saving (Req 2)
+# ---------------------------------------------------------------------------
+
+def _to_json_bytes(data: Any) -> bytes:
+    """Serialise plain data to the canonical save bytes.
+
+    UTF-8, 2-space indent, ``\\n`` line ends on every OS, exactly one trailing
+    newline. ``json.dumps`` always emits ``\\n``; we encode to bytes ourselves so
+    no platform rewrites them to ``\\r\\n``.
+    """
+    text = json.dumps(data, ensure_ascii=False, indent=2)
+    return (text + "\n").encode("utf-8")
+
+
+def _write_temp(tmp: Path, data: bytes) -> None:
+    """Write bytes to the temp file. Separated so tests can make it fail."""
+    with open(tmp, "wb") as handle:
+        handle.write(data)
+        handle.flush()
+        os.fsync(handle.fileno())
+
+
+def _atomic_write(path: Path, data: bytes) -> None:
+    """Write ``data`` to ``path`` atomically.
+
+    Writes a temp file in the same directory, then renames it over the target
+    (2.3). If writing or renaming fails, the old file is left intact and the temp
+    file is removed, so no half-written or stray temp file remains.
+    """
+    tmp = path.with_name(path.name + ".tmp")
+    try:
+        _write_temp(tmp, data)
+        os.replace(tmp, path)
+    except BaseException:
+        # Clean up the temp file; leave the original untouched.
+        try:
+            if tmp.exists():
+                tmp.unlink()
+        except OSError:
+            pass
+        raise
+
+
+def _dump_chip(chip: Chip) -> dict[str, Any]:
+    """Chip to plain data for saving: aliases, only set fields, document order.
+
+    ``exclude_unset`` drops built-in defaults that were never in the file. Field
+    declaration order is document order, and ``ext`` is the last field, so it is
+    written last. Spreads serialise through their own serializer (always include
+    ``dist``, never a null).
+    """
+    return chip.model_dump(by_alias=True, exclude_unset=True)
+
+
+def save(chip: Chip, path: str | Path) -> None:
+    """Save a chip file atomically with stable, cross-platform bytes (Req 2)."""
+    path = Path(path)
+    data = _dump_chip(chip)
+    _atomic_write(path, _to_json_bytes(data))
+
+
+# ---------------------------------------------------------------------------
+# Layout files (Req 2.5)
+# ---------------------------------------------------------------------------
+
+def layout_path(chip_path: str | Path) -> Path:
+    """The layout file beside a chip file: ``<name>.layout.json``.
+
+    ``pair.col.json`` -> ``pair.layout.json`` (the ``.col`` suffix is dropped,
+    not kept as ``pair.col.layout.json``).
+    """
+    chip_path = Path(chip_path)
+    name = chip_path.name
+    if name.endswith(".col.json"):
+        base = name[: -len(".col.json")]
+    else:
+        base = chip_path.stem
+    return chip_path.with_name(f"{base}.layout.json")
+
+
+def read_layout(chip_path: str | Path) -> dict[str, list]:
+    """Read positions from ``<name>.layout.json``.
+
+    A missing layout file is not an error; it yields empty positions (2.5).
+    """
+    lpath = layout_path(chip_path)
+    if not lpath.exists():
+        return {}
+    data = parse(lpath.read_bytes().decode("utf-8"))
+    return dict(data.get("positions", {}))
+
+
+def save_layout(positions: dict[str, list], chip_path: str | Path) -> None:
+    """Write positions to ``<name>.layout.json`` with the chip byte rules."""
+    data = {"format": CURRENT_FORMAT, "positions": positions}
+    _atomic_write(layout_path(chip_path), _to_json_bytes(data))

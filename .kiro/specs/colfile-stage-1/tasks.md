@@ -57,7 +57,7 @@ adds E18–E23; **task 10** adds E26–E28.
   - 2.4 Create `examples/pair.col.json` matching the document's sample file.
   - _Requirements: 1.1, 1.2, 1.3, 1.4, 1.5, 4.1, 4.2, 4.3_
 
-- [ ] 3. Write saving and layout files, with the round-trip tests
+- [x] 3. Write saving and layout files, with the round-trip tests
   - 3.1 Tests first: read→save→read equality (2.1); save-again byte-identical on
     Windows and Linux (2.2); interrupted save leaves the old file intact (2.3);
     `ext` unchanged (2.4); layout read/save round-trips and a missing layout file
