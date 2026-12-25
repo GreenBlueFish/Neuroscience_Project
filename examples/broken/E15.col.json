@@ -1,0 +1,12 @@
+{
+  "format": 1,
+  "name": "e15",
+  "n": 10,
+  "populations": [
+    {"id": "a", "kind": "pv", "layer": "L5", "share": 1}
+  ],
+  "wires": [
+    {"id": "w1", "from": "a", "to": "a", "p": 0.1, "weight": 1, "delay": 1,
+     "site": {"distance": 0.8}}
+  ]
+}

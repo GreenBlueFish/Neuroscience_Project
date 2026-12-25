@@ -72,7 +72,7 @@ adds E18–E23; **task 10** adds E26–E28.
     the file is missing).
   - _Requirements: 2.1, 2.2, 2.3, 2.4, 2.5, 2.6_
 
-- [ ] 4. Write the checker for a single file, with the broken examples for
+- [x] 4. Write the checker for a single file, with the broken examples for
        E01–E16, E24 and E25
   - 4.1 Tests first: create one `examples/broken/` file per code in this task's
     set (E01–E16, E24, E25) and assert each yields exactly that code and no other;

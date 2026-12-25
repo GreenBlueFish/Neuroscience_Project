@@ -21,7 +21,19 @@ from pathlib import Path
 from typing import Any, Callable
 
 from ._json import JsonParseError, parse
+from .check import check_data
 from .model import Chip
+
+
+class CheckError(ValueError):
+    """Raised by `read` when the checker finds problems; carries the list."""
+
+    def __init__(self, problems: list) -> None:
+        super().__init__(
+            f"{len(problems)} problem(s) found:\n"
+            + "\n".join(str(p) for p in problems)
+        )
+        self.problems = problems
 
 # The highest format version this library understands.
 CURRENT_FORMAT = 1
@@ -82,7 +94,12 @@ def read(path: str | Path) -> Chip:
     if isinstance(version, int) and version < CURRENT_FORMAT:
         data = _apply_upgrades(data)
 
-    # Task 4 will run the checker over `data` here before building the model.
+    # Run the checker over the plain data first; on any problem, raise an error
+    # carrying the full list (so unrelated problems surface together).
+    problems = check_data(data, path.name)
+    if problems:
+        raise CheckError(problems)
+
     return Chip.model_validate(data)
 
 

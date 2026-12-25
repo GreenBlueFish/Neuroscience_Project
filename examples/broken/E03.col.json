@@ -1,0 +1,9 @@
+{
+  "format": 1,
+  "name": "e03",
+  "n": 10,
+  "populatons": [],
+  "populations": [
+    {"id": "a", "kind": "pv", "layer": "L5", "share": 1}
+  ]
+}

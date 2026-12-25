@@ -1,0 +1,8 @@
+{
+  "format": 1,
+  "name": "e14",
+  "n": 10,
+  "populations": [
+    {"id": "a", "kind": "pyramidal", "layer": "L5", "share": 1, "parts": 1}
+  ]
+}
