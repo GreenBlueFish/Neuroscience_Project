@@ -1,14 +1,13 @@
-"""Pydantic data classes for the chip file format (task 2).
+"""Pydantic data classes for the chip file format (task 2, round-2 fixes).
 
 Strict typing: numbers are ``StrictInt``/``StrictFloat`` so ``"4"`` and ``True``
 are not accepted where a number is expected, and a JSON ``4`` stays ``int`` while
 ``4.0``/``1.5`` stay ``float`` (requirement 2.6). Every checked object forbids
-unknown fields so task 4 can report them (E03). ``ext`` is kept verbatim and is
-never validated.
+unknown fields so task 4 can report them (E03), and assignment is validated so
+``chip.n = "500"`` is rejected. ``ext`` is kept verbatim and never validated.
 
-Only the surface needed to load ``pair`` is fleshed out here; later tasks extend
-checking and behaviour. Fields that later tasks use (``layers``, ``sub``,
-reserved lists) are accepted now so no file has to change.
+Field aliases are strict: a file must use ``"from"`` and ``"self"`` (never the
+Python-safe ``from_``/``self_``), so ``populate_by_name`` is off.
 """
 
 from __future__ import annotations
@@ -24,6 +23,7 @@ from pydantic import (
     StrictFloat,
     StrictInt,
     StrictStr,
+    field_validator,
 )
 
 # A real number: a strict int or a strict float, never a bool or a string.
@@ -32,13 +32,32 @@ Number = Union[StrictInt, StrictFloat]
 
 
 class _Base(BaseModel):
-    """Shared config: strict parsing and no unknown fields on checked objects."""
+    """Strict parsing, no unknown fields, validate on assignment, alias-only."""
 
     model_config = ConfigDict(
         strict=True,
         extra="forbid",
-        populate_by_name=True,
+        validate_assignment=True,
+        protected_namespaces=(),
     )
+
+
+class _LooseBase(BaseModel):
+    """Like `_Base` but keeps unknown fields (for `plugin:` models only)."""
+
+    model_config = ConfigDict(
+        strict=True,
+        extra="allow",
+        validate_assignment=True,
+        protected_namespaces=(),
+    )
+
+
+class SpreadData(_Base):
+    """The published values kept for **Reset to data** (4.2). Both needed."""
+
+    mean: Number
+    variance: Number
 
 
 class Spread(_Base):
@@ -50,7 +69,7 @@ class Spread(_Base):
     min: Optional[Number] = None
     max: Optional[Number] = None
     source: Optional[StrictStr] = None
-    data: Optional[dict[str, Any]] = None
+    data: Optional[SpreadData] = None
 
     @property
     def sd(self) -> float:
@@ -66,57 +85,108 @@ class Spread(_Base):
         min: Optional[Number] = None,
         max: Optional[Number] = None,
         source: Optional[str] = None,
-        data: Optional[dict[str, Any]] = None,
+        data: Optional[Union[SpreadData, dict[str, Any]]] = None,
     ) -> "Spread":
-        """Build a spread from a standard deviation (4.3)."""
-        return cls(
-            mean=mean,
-            variance=sd * sd,
-            min=min,
-            max=max,
-            source=source,
-            data=data,
-        )
+        """Build a spread from a standard deviation (4.3).
+
+        Only arguments the caller actually passed are set, so saving the result
+        writes no stray nulls and `model_fields_set` stays minimal.
+        """
+        fields: dict[str, Any] = {"mean": mean, "variance": sd * sd}
+        if min is not None:
+            fields["min"] = min
+        if max is not None:
+            fields["max"] = max
+        if source is not None:
+            fields["source"] = source
+        if data is not None:
+            fields["data"] = data
+        return cls(**fields)
 
     def reset_to_data(self) -> "Spread":
         """Return a new spread with the published mean/variance, keeping the range.
 
         Leaves this spread unchanged. Raises if there is no ``data`` (4.2).
         """
-        if not self.data:
+        if self.data is None:
             raise ValueError("this value has no `data` to reset to")
         return self.model_copy(
-            update={
-                "mean": self.data["mean"],
-                "variance": self.data["variance"],
-            }
+            update={"mean": self.data.mean, "variance": self.data.variance}
         )
+
+    def dump(self) -> dict[str, Any]:
+        """Serialise for saving: always include `dist`, never write a null."""
+        out = self.model_dump(exclude_none=True)
+        out["dist"] = self.dist  # always present, even if defaulted
+        return out
 
 
 # A number field is either a plain number or a spread (4.1).
 NumberOrSpread = Union[Number, Spread]
+OptNumberOrSpread = Optional[NumberOrSpread]
 
 
-class NeuronModel(_Base):
-    """A neuron model: name plus its settings.
+# ---------------------------------------------------------------------------
+# Neuron models: typed settings for lif and izhikevich, loose for plugin.
+# ---------------------------------------------------------------------------
 
-    Settings are stored loosely at task 2 (checked in task 4). ``name`` may be
-    ``lif``, ``izhikevich`` or ``plugin:<name>``.
-    """
+class LifModel(_Base):
+    name: Literal["lif"]
+    C: OptNumberOrSpread = None
+    tau_m: OptNumberOrSpread = None
+    E_leak: OptNumberOrSpread = None
+    threshold: OptNumberOrSpread = None
+    reset: OptNumberOrSpread = None
+    refractory: OptNumberOrSpread = None
 
-    model_config = ConfigDict(strict=True, extra="allow", populate_by_name=True)
+
+class IzhikevichModel(_Base):
+    name: Literal["izhikevich"]
+    C: OptNumberOrSpread = None
+    k: OptNumberOrSpread = None
+    v_rest: OptNumberOrSpread = None
+    v_threshold: OptNumberOrSpread = None
+    a: OptNumberOrSpread = None
+    b: OptNumberOrSpread = None
+    c: OptNumberOrSpread = None
+    d: OptNumberOrSpread = None
+    v_peak: OptNumberOrSpread = None
+
+
+class PluginModel(_LooseBase):
+    """A plugin model (`plugin:<name>`): settings kept, checked by the plugin."""
 
     name: StrictStr
 
 
+def _parse_neuron_model(value: Any) -> Any:
+    """Pick the right neuron-model class from `name` (plugin stays loose)."""
+    if isinstance(value, (LifModel, IzhikevichModel, PluginModel)):
+        return value
+    if not isinstance(value, dict):
+        return value  # let pydantic raise a clear type error
+    name = value.get("name")
+    if name == "lif":
+        return LifModel.model_validate(value)
+    if name == "izhikevich":
+        return IzhikevichModel.model_validate(value)
+    if isinstance(name, str) and name.startswith("plugin:"):
+        return PluginModel.model_validate(value)
+    # Unknown name: validate loosely now; task 4 reports E09 on the name.
+    return PluginModel.model_validate(value)
+
+
+NeuronModel = Union[LifModel, IzhikevichModel, PluginModel]
+
+
 class Dendrite(_Base):
-    length: Optional[NumberOrSpread] = None
-    diameter: Optional[NumberOrSpread] = None
-    membrane_resistance: Optional[NumberOrSpread] = None
-    inner_resistance: Optional[NumberOrSpread] = None
-    membrane_capacitance: Optional[NumberOrSpread] = None
-    rest: Optional[NumberOrSpread] = None
-    coupling: Union[Literal["auto"], Number, None] = None
+    length: OptNumberOrSpread = None
+    diameter: OptNumberOrSpread = None
+    membrane_resistance: OptNumberOrSpread = None
+    inner_resistance: OptNumberOrSpread = None
+    membrane_capacitance: OptNumberOrSpread = None
+    rest: OptNumberOrSpread = None
+    coupling: Union[Literal["auto"], Number, Spread, None] = None
 
 
 class Population(_Base):
@@ -125,31 +195,38 @@ class Population(_Base):
     layer: StrictStr
     share: Optional[Number] = None
     cells: Optional[StrictInt] = None
-    model: Union[NeuronModel, None] = None
+    model: Optional[NeuronModel] = None
     solver: Optional[StrictStr] = None
     parts: Optional[StrictInt] = None
     dendrite: Optional[Dendrite] = None
-    start_voltage: Optional[NumberOrSpread] = None
+    start_voltage: OptNumberOrSpread = None
     sub: Optional[dict[str, Any]] = None
+
+    @field_validator("model", mode="before")
+    @classmethod
+    def _dispatch_model(cls, value: Any) -> Any:
+        if value is None:
+            return None
+        return _parse_neuron_model(value)
 
 
 class Wire(_Base):
     id: StrictStr
-    # `from` is a Python keyword, so store it as `from_` aliased to "from".
+    # `from` is a Python keyword; store as `from_`, but a file must say "from".
     from_: StrictStr = Field(alias="from")
     to: StrictStr
     cells: Optional[StrictStr] = None
     p: Optional[Number] = None
     count: Optional[StrictInt] = None
-    weight: Optional[NumberOrSpread] = None
-    delay: Optional[NumberOrSpread] = None
-    synapse: Optional[dict[str, Any]] = None
+    weight: OptNumberOrSpread = None
+    delay: OptNumberOrSpread = None
+    synapse: Union[StrictStr, dict[str, Any], None] = None
     site: Union[StrictStr, dict[str, Any], None] = None
     short_term: Union[StrictStr, dict[str, Any], None] = None
     learning: Union[StrictStr, dict[str, Any], None] = None
     self_: Optional[StrictBool] = Field(default=None, alias="self")
     p_scale: Optional[Number] = None
-    chips: Optional[list[Any]] = None  # reserved
+    chips: Any = None  # reserved: any JSON value
     sub: Optional[list[dict[str, Any]]] = None
 
 
@@ -168,11 +245,44 @@ class Pin(_Base):
     from_: Optional[StrictStr] = Field(default=None, alias="from")
 
 
-class Device(_Base):
-    model_config = ConfigDict(strict=True, extra="allow", populate_by_name=True)
+# ---------------------------------------------------------------------------
+# Devices: typed settings per kind. Unknown settings are rejected.
+# ---------------------------------------------------------------------------
 
+class Background(_Base):
     id: StrictStr
-    kind: StrictStr
+    kind: Literal["background"]
+    rate: OptNumberOrSpread = None
+    inputs: Optional[StrictInt] = None
+
+
+class Stimulator(_Base):
+    id: StrictStr
+    kind: Literal["stimulator"]
+    pattern: Optional[Literal["pulse", "current", "spikes"]] = None
+    start: OptNumberOrSpread = None
+    length: OptNumberOrSpread = None
+    size: OptNumberOrSpread = None
+
+
+class Recorder(_Base):
+    id: StrictStr
+    kind: Literal["recorder"]
+    on: Optional[list[StrictStr]] = None
+    what: Optional[Literal["spikes", "rate"]] = None
+
+
+class Probe(_Base):
+    id: StrictStr
+    kind: Literal["probe"]
+    on: Optional[StrictStr] = None
+    cell: Optional[StrictInt] = None
+
+
+Device = Annotated[
+    Union[Background, Stimulator, Recorder, Probe],
+    Field(discriminator="kind"),
+]
 
 
 class Sublayer(_Base):

@@ -1,18 +1,24 @@
 """Private raw-JSON parsing shared by io.py and check.py.
 
-Reports line and column on failure and rejects NaN, Infinity and duplicate
-keys (E01 / 1.2). Both io and check call this module for the shared parse, so
-check never needs to import io. The only package import between the two is
-one-way: from task 4, io may import check, and check never imports io.
+Reports line and column on failure and rejects NaN, Infinity, numbers that
+overflow to infinity, and duplicate keys (E01 / 1.2). For a duplicate key or a
+bad constant it names the offending key/value and reports the real line and
+column of that token, never a line 1 / column 1 stand-in.
+
+Both io and check call this module for the shared parse, so check never needs to
+import io. The only package import between the two is one-way: from task 4, io
+may import check, and check never imports io.
 
 Numbers are returned as plain ``int`` or ``float`` straight from the stdlib
 reader, so a JSON ``4`` stays an ``int`` and ``4.0``/``1.5`` stay ``float``
-(requirement 2.6). No literal-preserving store is used.
+(requirement 2.6).
 """
 
 from __future__ import annotations
 
 import json
+import math
+import re
 from typing import Any
 
 
@@ -25,16 +31,50 @@ class JsonParseError(ValueError):
         self.column = column
 
 
+class _LocatedToken(ValueError):
+    """Internal: an error about a specific token we must locate in the text."""
+
+    def __init__(self, message: str, token: str, *, last: bool = False) -> None:
+        super().__init__(message)
+        self.message = message
+        self.token = token
+        self.last = last  # locate the last occurrence (duplicate keys) vs first
+
+
+def _line_col(text: str, offset: int) -> tuple[int, int]:
+    """1-based line and column of a character offset."""
+    line = text.count("\n", 0, offset) + 1
+    last_nl = text.rfind("\n", 0, offset)
+    column = offset - last_nl  # offset - (-1) == offset + 1 when no newline
+    return line, column
+
+
+def _locate(text: str, token: str, *, last: bool) -> tuple[int, int]:
+    offset = text.rfind(token) if last else text.find(token)
+    if offset < 0:
+        return 1, 1
+    return _line_col(text, offset)
+
+
 def _reject_constant(value: str) -> Any:
     # json passes "NaN", "Infinity", "-Infinity" here; all are invalid for us.
-    raise ValueError(f"{value} is not allowed")
+    raise _LocatedToken(f"{value} is not allowed", value)
+
+
+def _reject_overflow_float(value: str) -> float:
+    number = float(value)
+    if not math.isfinite(number):
+        raise _LocatedToken(f"{value} overflows to infinity", value)
+    return number
 
 
 def _no_duplicate_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     seen: dict[str, Any] = {}
     for key, value in pairs:
         if key in seen:
-            raise ValueError(f"duplicate key {key!r}")
+            raise _LocatedToken(
+                f"duplicate key {key!r}", f'"{key}"', last=True
+            )
         seen[key] = value
     return seen
 
@@ -42,17 +82,22 @@ def _no_duplicate_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
 def parse(text: str) -> Any:
     """Parse JSON text to plain data.
 
-    Rejects ``NaN``/``Infinity`` and duplicate object keys, and raises
-    :class:`JsonParseError` with line and column on any failure.
+    Rejects ``NaN``/``Infinity``, overflowing numbers and duplicate object keys,
+    and raises :class:`JsonParseError` with line and column on any failure.
     """
     try:
         return json.loads(
             text,
             parse_constant=_reject_constant,
+            parse_float=_reject_overflow_float,
             object_pairs_hook=_no_duplicate_keys,
         )
     except json.JSONDecodeError as exc:
         raise JsonParseError(exc.msg, exc.lineno, exc.colno) from exc
-    except ValueError as exc:
-        # NaN/Infinity/duplicate-key errors have no position; report the start.
-        raise JsonParseError(str(exc), 1, 1) from exc
+    except _LocatedToken as exc:
+        line, column = _locate(text, exc.token, last=exc.last)
+        raise JsonParseError(exc.message, line, column) from exc
+    except RecursionError as exc:
+        raise JsonParseError(
+            "JSON is nested too deeply to parse", 1, 1
+        ) from exc

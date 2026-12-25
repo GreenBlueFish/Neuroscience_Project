@@ -17,7 +17,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Callable
 
-from ._json import parse
+from ._json import JsonParseError, parse
 from .model import Chip
 
 # The highest format version this library understands.
@@ -57,7 +57,13 @@ def read(path: str | Path) -> Chip:
     and ``ValueError`` when the format version is out of range (1.3, E02).
     """
     path = Path(path)
-    text = path.read_text(encoding="utf-8")
+    raw = path.read_bytes()
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise JsonParseError(
+            f"file is not valid UTF-8: {exc.reason}", 1, 1
+        ) from exc
     data = parse(text)
 
     version = data.get("format") if isinstance(data, dict) else None

@@ -23,7 +23,7 @@ adds E18–E23; **task 10** adds E26–E28.
   - Add a placeholder test proving the package imports on both OSes.
   - _Requirements: 7.1_
 
-- [ ] 2. Write the data classes and reader, enough to load `pair`
+- [x] 2. Write the data classes and reader, enough to load `pair`
   - 2.1 Write tests first: load the `pair` file and assert every field is present
     (1.1); invalid JSON reports line and column (1.2); `format` newer than known
     is refused with the needed version (1.3); the upgrade hook runs for an older
