@@ -32,3 +32,7 @@ save(chip, "examples/small.col.json")
 | `cli.py` | The `colfile` command |
 
 After changing `fields.py`, run `python examples/make_examples.py` to update the schema.
+
+## License
+
+MIT. See `LICENSE`.
