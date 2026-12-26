@@ -147,8 +147,12 @@ class Number(Anything):
                     did_you_mean(source, log.references) or "Add the paper to references.")
         numbers = [clean.get(k) for k in ("mean", "variance", "min", "max")]
         if BAD not in numbers and None not in numbers[:2]:
-            if chance_in_range(*numbers) < 1e-6:
-                log("E11", at, "Almost no draw could land between min and max.",
+            # The field's own bounds count too: a weight can never be below 0, for example.
+            mean, variance, low, high = numbers
+            low = max((v for v in (low, self.low, self.above) if v is not None), default=None)
+            high = min((v for v in (high, self.high) if v is not None), default=None)
+            if chance_in_range(mean, variance, low, high) < 1e-6 or variance == 0 and mean == self.above:
+                log("E11", at, "Almost no draw could give an allowed value.",
                     "Widen the range or move the mean.")
         return clean
 

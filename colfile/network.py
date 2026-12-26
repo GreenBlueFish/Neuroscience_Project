@@ -494,6 +494,8 @@ class Network:
             for change in node.changes.get(name, []):
                 item = merge(item, change)
             where, on = f"devices/{name}", item.get("on")
+            if item["kind"] == "stimulator" and item["pattern"] == "spikes" and item["size"] is not BAD:
+                F.NOT_NEGATIVE.check(item["size"], f"{where}/size", node.log)     # a rate in Hz
             targets = on if isinstance(on, list) else [on] if isinstance(on, str) else []
             paths = []
             for i, target in enumerate(targets):
@@ -735,7 +737,9 @@ class Network:
             wire["site"] = {"layer": self._shown_layer(node, site["layer"])}
         if wire["cells"] == "one_to_one":
             sizes = [_cells(end) for end in (source, target)]
-            if None not in sizes and sizes[0] != sizes[1]:
+            if source.path == target.path and wire["self"] is False:
+                log("E16", where, 'one_to_one onto the same cells needs "self": true.')
+            elif None not in sizes and sizes[0] != sizes[1]:
                 log("E17", where, f"one_to_one needs equal sizes, not {sizes[0]} and {sizes[1]}.")
         self.wires.append(wire)
 
@@ -744,10 +748,14 @@ class Network:
         if BAD in (delay, step):
             return
         if isinstance(delay, dict):
-            top = delay.get("max", delay["mean"] if delay["variance"] == 0 else step)
+            draw = [delay.get(key) for key in ("mean", "variance", "min", "max")]
+            if BAD in draw or chance_in_range(*draw) < 1e-6:
+                return                  # E11 has already reported this one
+            draw[2] = step if draw[2] is None else max(step, draw[2])
+            too_short = chance_in_range(*draw) < 1e-6
         else:
-            top = delay
-        if top is not BAD and top < step:
+            too_short = delay < step
+        if too_short:
             node.log("E25", where, f"This delay is always shorter than one time step, {step} ms.")
 
     def _check_site(self, node, site, population, part, where):
@@ -759,18 +767,26 @@ class Network:
             node.log("E15", where, "This cell has one part, so it has no dendrite.",
                      "Set parts to 2 or more, or use the soma.")
             return
-        if "layer" not in site or population.layer not in F.LAYER_ORDER:
+        if "layer" not in site or population.layer is BAD:
             return
-        name, depth = self._shown_layer(node, site["layer"]), 0
-        home = population.sublayers.index(part) if part in population.sublayers else len(population.sublayers)
-        for layer in node.layers.values():
-            names = [s["id"] for s in _good(layer.get("sublayers"))]
-            if name in names and layer.get("mode") == "apart":
-                name, depth = layer["id"], names.index(name)
-        if name == "thalamus" or name in F.LAYER_ORDER and (
-                (F.LAYER_ORDER.index(name), depth) > (F.LAYER_ORDER.index(population.layer), home)):
+        name = self._shown_layer(node, site["layer"])
+        if not any(name in place.values() for place in self._reaches(node, population, part)):
             node.log("E15", where, f'A dendrite from {population.layer} cannot reach {site["layer"]}.',
                      "It reaches its own layer and the ones above it.")
+
+    @staticmethod
+    def _reaches(node, population, part=None):
+        """The layers a dendrite passes through, from the cell's own layer up."""
+        home = population.layer
+        above = F.LAYER_ORDER[:F.LAYER_ORDER.index(home)] if home in F.LAYER_ORDER else ()
+        places = []
+        for name in (home, *reversed(above)):
+            layer = node.layers.get(name, {})
+            names = [s["id"] for s in _good(layer.get("sublayers"))] if layer.get("mode") == "apart" else []
+            if name == home and part in names:
+                names = names[:names.index(part) + 1]
+            places += [{"layer": name, "sublayer": sub} for sub in reversed(names)] or [{"layer": name}]
+        return places
 
     @staticmethod
     def _shown_layer(node, name):
@@ -806,16 +822,17 @@ class Network:
                 groups.append(place)
                 for part in population.parts:
                     populations.append(_flat_population(
-                        f"{population.path}@{part.name}", population, part, part.settings)
-                        | {"own_seeds": part.own})
+                        f"{population.path}@{part.name}", population, part, part.settings,
+                        self._reaches(node, population, part.name)) | {"own_seeds": part.own})
                 if not population.parts:
                     populations.append(_flat_population(population.path, population, population,
-                                                        population.settings))
+                                                        population.settings,
+                                                        self._reaches(node, population)))
         return {"flat_format": 1, "run": self.run, "groups": groups, "populations": populations,
                 "devices": self.devices, "wires": self.wires}
 
 
-def _flat_population(path, population, place, settings):
+def _flat_population(path, population, place, settings, reaches):
     model = dict(settings["model"])
     model = {"name": model["name"]} | F.MODEL_DEFAULTS.get(model["name"], {}) | model
     # A resting voltage with a spread is drawn once for each cell, so point to that draw.
@@ -827,6 +844,7 @@ def _flat_population(path, population, place, settings):
            "parts": settings["parts"]}
     if settings["parts"] > 1:
         out["dendrite"] = {"rest": resting} | settings["dendrite"]
+        out["reaches"] = reaches
     out["start_voltage"] = settings.get("start_voltage", resting)
     return out
 

@@ -109,6 +109,16 @@ CASES = [
     ("", {"wires.0.weight": spread(mean=0, min=4.7)}), ("E11", {"wires.0.weight": spread(mean=0, min=4.8)}),
     ("E11", {"wires.0.weight": spread(mean=0, max=-4.8)}), ("E11", {"wires.0.weight": spread(min=3, max=2)}),
     ("E11", {"wires.0.weight": spread(variance=0, min=2)}), ("", {"wires.0.weight": spread(variance=0, min=1)}),
+    # values a field can never hold
+    ("E11", {"wires.0.weight": spread(mean=-50)}), ("", {"wires.0.weight": spread(mean=-1)}),
+    ("E11", {"populations.0.model": {"name": "lif", "C": spread(mean=-5, variance=0.01)}}),
+    ("E11", {"populations.0.model": {"name": "lif", "C": spread(mean=0, variance=0)}}),
+    ("E25", {"wires.0.delay": spread(mean=-50)}), ("E11", {"wires.0.delay": spread(min=3, max=2)}),
+    ("E10", {"devices.0": {"id": "bg", "kind": "stimulator", "pattern": "spikes", "start": 0, "length": 1, "size": -5}}),
+    ("E11", {"devices.0": {"id": "bg", "kind": "stimulator", "pattern": "spikes", "start": 0, "length": 1, "size": spread(mean=-50)}}),
+    ("", {"devices.0": {"id": "bg", "kind": "stimulator", "pattern": "current", "start": 0, "length": 1, "size": -5}}),
+    ("E16", {"wires.0.to": "a", "wires.0.cells": "one_to_one"}),
+    ("", {"wires.0.to": "a", "wires.0.cells": "one_to_one", "wires.0.self": True}),
     ("E25", {"wires.0.delay": spread(mean=0.05, variance=0.0001, max=0.09)}), ("E25", {"wires.0.delay": spread(mean=0.05, variance=0)}),
     ("", {"wires.0.delay": spread(mean=0.05, min=0.1)}),
 ]

@@ -419,7 +419,7 @@ Flattening opens every chip and gives one list of populations, one of devices an
 
 ### Splitting a layer
 
-Switching a layer to `apart` must not change the network by itself. Only an edit made afterwards does. These steps make that true:
+Every part starts as a copy: the same cell kind, model, settings and wires as the whole layer. Each part can then be edited on its own. Switching a layer to `apart` must not change the network by itself. Only an edit made afterwards does. These steps make that true:
 
 1. **Size first.** The population gets its cells from `n` as usual, as if it were together.
 2. **Then divide.** Its cells go to the sublayers by share, using the size rule without its first step. A sublayer can therefore get 0 cells, and the total never changes.
@@ -464,7 +464,7 @@ For a population that is not split, the group and the population have the same p
 
 Each flat population also has `effect`, either `excites` or `inhibits`, taken from its `kind`. The engine needs it because weights are always positive.
 
-A part of a split layer also has `own_seeds`, the settings it changed itself, which use the part’s path for their seeds. When a resting voltage has a spread, a dendrite’s `rest` and the `start_voltage` that follow it are written as `"resting"`, meaning the same draw as that cell’s resting voltage. A wire from a device has `cells` set to `all`.
+A part of a split layer also has `own_seeds`, the settings it changed itself, which use the part’s path for their seeds. When a resting voltage has a spread, a dendrite’s `rest` and the `start_voltage` that follow it are written as `"resting"`, meaning the same draw as that cell’s resting voltage. A cell with a dendrite has `reaches`, the layers and sublayers its dendrite passes through, from its own layer up to L1. A wire from a device has `cells` set to `all`.
 
 ### Seeds
 
@@ -654,7 +654,7 @@ E08  examples/pair.col.json  wires/w1/to
      Did you mean "L5.pv"?
 ```
 
-E15 also covers a wire whose `site` names a layer the dendrite cannot reach. A dendrite runs from the population’s own layer up to L1. Layers with custom names are not checked, because the library does not know their order.
+E15 also covers a wire whose `site` names a layer the dendrite cannot reach. A dendrite runs from the population’s own layer up to L1. A layer with a custom name reaches only itself, because the library does not know where it sits.
 
 Some cases to get right:
 
@@ -664,7 +664,10 @@ Some cases to get right:
 - **Several kinds at once:** a file with a misspelled field and a wire to nowhere must report both. So the checker works on the plain JSON data and does not stop at the first problem. `read` raises an error that carries the same list of problems.
 - **Defaults count:** a field supplied by `defaults` is not missing, and the content of `defaults` is checked like the item it fills in.
 - **Paths use ids:** a problem’s path names the item’s id, such as `wires/w1/to`. The position in the list is used only when the item has no usable id.
-- **E25 for a spread:** it applies when `max` is below one time step, or when the variance is 0 and the mean is below one step.
+- **E25 for a spread:** it applies when fewer than one draw in a million would reach one time step.
+- **E11 counts the field’s own bounds:** a weight with a mean of -50 is E11 even with no `min`, because a weight can never be below 0.
+- **Stimulators:** a `spikes` stimulator needs a `size` of at least 0. A `pulse` or `current` may be negative.
+- **`one_to_one` onto the same cells** needs `self` to be true, and is E16 without it.
 - **Lowest values for E10:** `n`, `cells` and `parts` are at least 1, `count` and `inputs` are at least 0, and `step` is above 0.
 
 ## Example files

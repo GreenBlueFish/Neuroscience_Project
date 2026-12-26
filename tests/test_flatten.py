@@ -117,6 +117,35 @@ def test_9_1_splitting_changes_nothing_by_itself():
         ("L23.exc@L2", 0, 6894), ("L23.exc@L3", 6894, 13789)]
 
 
+def test_splitting_copies_everything_and_then_either_part_can_change():
+    """L2 and L3 start as copies of L23: same kind, model and wires. One edit changes one part."""
+    chip = {"layers": [SPLIT], "wires": [wire()], "populations": [
+        pop("a", 9, "stellate", model={"name": "izhikevich", "C": 80})]}
+    l2, l3 = flat(chip)["populations"]
+    for key in ("kind", "model", "parts", "solver", "start_voltage"):
+        assert l2[key] == l3[key]
+    assert (l2["kind"], l2["model"]["C"]) == ("stellate", 80)
+    assert flat(chip)["wires"][0]["to"] == "a"      # the same connections, over both parts
+    chip["populations"][0]["sub"] = {"L2": {"model": {"C": 60}}}
+    chip["wires"][0]["sub"] = [{"to": "L2", "weight": 5}]
+    changed = flat(chip)
+    assert [p["model"]["C"] for p in changed["populations"]] == [60, 80]
+    assert {w["path"]: w["weight"] for w in changed["wires"]} == {
+        "w@L2>L2": 5, "w@L2>L3": 1, "w@L3>L2": 5, "w@L3>L3": 1}
+
+
+def test_reaches_lists_the_layers_a_dendrite_passes():
+    def reaches(mode, layer="L5"):
+        chip = {"layers": [SPLIT | {"mode": mode}], "populations": [pop("a", layer=layer)]}
+        return [[place.get("sublayer", place["layer"]) for place in p["reaches"]]
+                for p in flat(chip)["populations"]]
+    assert reaches("together") == [["L5", "L4", "L23", "L1"]]
+    assert reaches("apart") == [["L5", "L4", "L3", "L2", "L1"]]
+    assert reaches("apart", "L23") == [["L2", "L1"], ["L3", "L2", "L1"]]
+    assert reaches("apart", "mine") == [["mine"]]
+    assert "reaches" not in flat({"populations": [pop("a", kind="pv")]})["populations"][0]
+
+
 def test_9_2_apart_and_back_gives_the_same_file(tmp_path):
     chip = read(EXAMPLES / "pd14.col.json")
     for mode in ("apart", "together"):
