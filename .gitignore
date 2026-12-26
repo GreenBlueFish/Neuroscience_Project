@@ -18,3 +18,7 @@ env/
 .ruff_cache/
 .coverage
 htmlcov/
+engine/build/
+engine/colengine/*.so
+engine/colengine/*.pyd
+wheelhouse/

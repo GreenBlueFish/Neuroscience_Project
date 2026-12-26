@@ -1,5 +1,12 @@
 # Cortical column workbench
 
+Two parts so far:
+
+- **Stage 1, `colfile`:** reads, checks, saves and flattens column files. It is described here.
+- **Stage 2, `colengine`:** runs them one time step at a time. See [engine/README.md](engine/README.md).
+
+## colfile
+
 Stage 1 is `colfile`, a small Python library and command for cortical column files
 (`.col.json`). It reads, checks, saves and flattens them. It needs Python 3.11 or
 newer and nothing else. `docs/stage-1.md` says what every field and error code means.

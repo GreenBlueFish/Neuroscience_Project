@@ -1,0 +1,25 @@
+[build-system]
+requires = ["scikit-build-core>=0.10", "pybind11>=3.0"]
+build-backend = "scikit_build_core.build"
+
+[project]
+name = "colengine"
+version = "0.1.0"
+description = "Run cortical column networks one time step at a time (stage 2)."
+readme = "README.md"
+requires-python = ">=3.11"
+license = "MIT"
+authors = [{ name = "Rowan" }]
+# colfile is needed too. It is not on PyPI, so it is installed from this repo.
+dependencies = ["numpy>=1.26"]
+
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+brian2 = ["brian2>=2.9"]
+
+[tool.scikit-build]
+wheel.packages = ["colengine"]
+minimum-version = "0.10"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

@@ -2,7 +2,7 @@
   "format": 1,
   "name": "two-areas",
   "label": "Two areas and the thalamus",
-  "notes": "Estimates: p of 0.1, and every weight and delay between the areas.",
+  "notes": "Estimates: p of 0.1, the input from the senses, and every weight and delay between the areas.",
   "defaults": {
     "wire": {
       "weight": {
@@ -48,7 +48,7 @@
       "pattern": "spikes",
       "start": 100,
       "length": 50,
-      "size": 100
+      "size": 1000
     }
   ],
   "chips": [
@@ -67,7 +67,8 @@
     {
       "id": "w1",
       "from": "senses",
-      "to": "relay_first"
+      "to": "relay_first",
+      "weight": 1000
     },
     {
       "id": "w2",

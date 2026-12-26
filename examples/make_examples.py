@@ -109,16 +109,19 @@ def two_areas():
         wire = {"id": f"w{i}", "from": start, "to": stop}
         if start != "senses" and "/" not in stop:
             wire["p"] = 0.1
+        if start == "senses":           # strong enough to make the thalamus fire
+            wire["weight"] = 1000
         wires.append(wire | (inhibits("estimate") if start == "trn" else {}))
     return {
         "format": 1, "name": "two-areas", "label": "Two areas and the thalamus",
-        "notes": "Estimates: p of 0.1, and every weight and delay between the areas.",
+        "notes": "Estimates: p of 0.1, the input from the senses, and every weight and "
+                 "delay between the areas.",
         "defaults": {"wire": excites("estimate")},
         "populations": [{"id": name, "kind": kind, "layer": "thalamus", "cells": 50}
                         for name, kind in (("relay_first", "relay_first"),
                                            ("relay_higher", "relay_higher"), ("trn", "reticular"))],
         "devices": [{"id": "senses", "kind": "stimulator", "pattern": "spikes", "start": 100,
-                     "length": 50, "size": 100}],
+                     "length": 50, "size": 1000}],
         "chips": [{"id": area, "use": "pd14.col.json", "n": 500} for area in ("area1", "area2")],
         "wires": wires,
     }
