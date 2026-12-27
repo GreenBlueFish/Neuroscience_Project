@@ -454,7 +454,7 @@ You then try it by hand on your laptop, since tests cannot tell whether it feels
 
 ## Results
 
-138 tests cover the app, and all of them pass on Windows and Linux with Python 3.11 and 3.14. They drive the real window with a simulated mouse and keyboard, with no screen. Rowan first tried it by hand on Dec 27. That led to the shared paths, colours, Tidy up, larger text boxes, and layers that shrink back.
+137 tests cover the app, and all of them pass on Windows and Linux with Python 3.11 and 3.14. They drive the real window with a simulated mouse and keyboard, with no screen. Rowan first tried it by hand on Dec 27. That led to the shared paths, colours, Tidy up, larger text boxes, and layers that shrink back.
 
 | Check | Result |
 | --- | --- |
