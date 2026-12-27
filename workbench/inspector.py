@@ -462,7 +462,9 @@ class Inspector(QScrollArea):
             for k in parts:
                 groups.setdefault((view.parts[k].group, "@" in k), []).append(k)
             group = max(groups.values(), key=len)
-            return self._parts(group, len(keys))
+            self._parts(group, len(keys))
+            wires = [k for k in lines if view.lines[k].kind == "wire"]
+            return self._color(wires, "Wire colour") if wires else None
         if lines:
             groups = {}
             for k in lines:
@@ -578,18 +580,18 @@ class Inspector(QScrollArea):
         if self._fold("later", "For later stages", not used):
             self._fields([base], F.CHIP, only=LATER)
 
-    def _color(self, keys):
+    def _color(self, keys, words="Colour"):
         """The colour of parts or wires on the canvas. It says nothing about the network."""
         d, view = self.document, self.document.view
         names = {(view.parts.get(k) or view.lines[k]).id for k in keys}
         now = {d.state["colors"].get(n) for n in names}
         value = "mixed" if len(now) > 1 else (now.pop() or "none").capitalize()
-        box = QComboBox(objectName="color")
+        box = QComboBox(objectName=words.lower().replace("colour", "color"))
         box.addItems([*(["mixed"] if value == "mixed" else []), "None", *(n.capitalize() for n in PAINTS)])
         box.setCurrentText(value)
         box.activated.connect(lambda _: box.currentText() == "mixed" or d.paint(
             keys, None if box.currentText() == "None" else box.currentText().lower()))
-        self._line("Colour", box)
+        self._line(words, box)
 
     # -- one item's own rows -------------------------------------------------------------
 

@@ -13,9 +13,9 @@ from PySide6.QtCore import QMimeData, QPoint, QPointF, Qt
 from PySide6.QtGui import QDragEnterEvent, QDropEvent, QMouseEvent, QWheelEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QComboBox, QLineEdit, QPlainTextEdit, QPushButton, QToolButton
-from workbench import checkpoints
+from workbench import checkpoints, ends, symbols
 from workbench import view as V
-from workbench.canvas import PART_DATA, Canvas, HandWire
+from workbench.canvas import PART_DATA, Bend, Canvas, HandWire, gap, level, upright
 from workbench.route import crosses
 
 LEFT, MIDDLE = Qt.MouseButton.LeftButton, Qt.MouseButton.MiddleButton
@@ -237,15 +237,15 @@ def test_clicking_draws_by_hand(window, hand, two):
     hand.click(hand.dot(a))
     assert isinstance(window.canvas.tool, HandWire)
     hand.click((90, y + 3))                     # snaps level with the part
-    hand.click((93, y - 60))                    # and upright
+    hand.click((93, y - 60))                    # upright, and the corner before it comes along
     hand.click((500, y - 60))
     hand.key(Qt.Key.Key_Backspace)
     hand.click((240, y - 58))
     hand.click((320, window.canvas.part(c).y))
     [bends] = window.document.state["bends"].values()
-    assert bends[:3] == [[90, pytest.approx(y, abs=12)], [90, y - 60], [240, y - 60]]
+    assert bends[:2] == [[93, y], [93, y - 58]] and straight(bends)
     points = window.canvas.lines_of["w1"].points
-    assert straight(points) and points[1:4] == [tuple(p) for p in bends]
+    assert straight(points) and points[1:3] == [tuple(p) for p in bends[:2]]
     hand.click(hand.dot(b))
     hand.click((160, y + 90), SHIFT), hand.click((230, y + 130), SHIFT)
     hand.key(Qt.Key.Key_Escape)
@@ -368,6 +368,52 @@ def test_a_wire_drawn_by_hand_does_not_go_behind_a_box(window, hand, folder):
     assert straight(c.lines_of[key].points)
 
 
+@pytest.mark.parametrize("side", [0, 1, 2])
+@pytest.mark.parametrize("by", [(150, 9), (150, -12), (-20, 75), (9, 120), (-6, -130)])
+def test_a_wire_drawn_by_hand_starts_at_its_dot(window, two, hand, side, by):
+    """Not a little above or below it, whatever the mouse does next."""
+    c = window.canvas
+    part = c.part("L5.pv")
+    dot, port, _ = c.dots(part)[side]
+    hand.click((dot.x(), dot.y()))
+    spot = QPointF(part.x + by[0], part.y + by[1])
+    hand.move((spot.x(), spot.y()))
+    for _ in range(2):
+        first, second = c.sketch[:2]
+        assert first == port[:2] and straight(c.sketch)
+        assert (second[0] - first[0]) * port[2] + (second[1] - first[1]) * port[3] > 0       # straight out
+        assert level(first, second) if port[2] else upright(first, second)
+        hand.click((spot.x(), spot.y()))
+        assert isinstance(c.tool, HandWire)
+    hand.key(Qt.Key.Key_Backspace), hand.key(Qt.Key.Key_Backspace)
+    assert c.tool.bends == []
+
+
+@pytest.mark.parametrize("name", ["pair", "pd14", "two-areas"])
+def test_moving_a_wire_shows_what_will_be_kept(window, folder, name):
+    window.open(folder / f"{name}.col.json")
+    settle(window)
+    c, rnd = window.canvas, random.Random(name)
+    for _ in range(60):
+        key = rnd.choice(list(c.lines_of))
+        points = c.lines_of[key].points
+        piece = rnd.randrange(len(points) - 1)
+        bend = piece if piece and rnd.random() < 0.4 else None
+        (ax, ay), (bx, by) = points[piece:piece + 2]
+        at = QPointF((ax + bx) / 2, (ay + by) / 2) if bend is None else QPointF(ax, ay)
+        to = at + QPointF(rnd.uniform(-120, 120), rnd.uniform(-120, 120))
+        c.selection = {key}
+        tool = Bend(c, at, key, piece, bend)
+        c._use(tool)
+        tool.move(to, None, Qt.KeyboardModifier.NoModifier)
+        shown = list(c.lines_of[key].points)
+        tool.release(to, Qt.KeyboardModifier.NoModifier)
+        settle(window)
+        kept = c.lines_of[key].points
+        assert all(min(gap(QPointF(*p), *e) for e in zip(b, b[1:])) < 0.5
+                   for a, b in ((shown, kept), (kept, shown)) for p in a), (key, shown, kept)
+
+
 def test_wires_from_one_part_share_a_path(window, folder):
     window.open(folder / "pd14.col.json")
     settle(window)
@@ -388,6 +434,115 @@ def test_wires_from_one_part_share_a_path(window, folder):
     assert seen == set(c.lines_here(QPointF(*spot)))            # each click picks the next one
 
 
+@pytest.mark.parametrize("name", ["pair", "pd14", "two-areas", "split-layers"])
+def test_wires_land_on_the_outline_and_apart(window, folder, name):
+    """Every end touches its part, and no two wires from different parts land on one spot."""
+    window.open(folder / f"{name}.col.json")
+    settle(window)
+    c, spots = window.canvas, {}
+    for key, item in c.lines_of.items():
+        line = item.line
+        for end, part in ((0, c.part(line.a)), (-1, c.part(line.b))):
+            if part.group not in ("cell", "device"):
+                continue
+            x, y = item.points[end]
+            x, y = x - part.x, y - part.y
+            if end and line.site != "soma" and part.stem:
+                assert abs(x) <= 1.01 and y <= -V.BODY, key
+                continue
+            path = symbols.body(part.kind)
+            assert not path.contains(QPointF(x * 1.08, y * 1.08)) and path.contains(QPointF(x * 0.92, y * 0.92)), key
+            if end:
+                spots.setdefault(part.key, []).append((x, y))
+            else:
+                spots.setdefault(part.key, []).append((x, y)) if (x, y) not in spots.get(part.key, []) else None
+    for key, found in spots.items():
+        assert all(math.dist(p, q) > 3.5 for i, p in enumerate(found) for q in found[:i]), key
+
+
+def test_one_wire_lands_in_the_middle_and_more_spread_evenly():
+    assert ends.spread(["a"], [], [], -14, 14) == {"a": 0}
+    assert ends.spread(["a"], ["b"], ["c", "d"], -14, 14) == {"a": -8, "b": 0, "c": 8, "d": 14} or \
+        [round(v, 6) for v in ends.spread(["a"], ["b"], ["c", "d"], -14, 14).values()] == [-10, -2, 6, 14]
+    many = list(ends.spread([], list(range(9)), [], -14, 14).values())
+    assert many[0] == -14 and many[-1] == 14 and len({round(b - a, 6) for a, b in zip(many, many[1:])}) == 1
+
+
+def test_the_last_corner_follows_the_mouse(window, two, hand):
+    """Draw level, click, then go up: the corner slides along until the next click."""
+    c = window.canvas
+    x, y = c.part("L5.pv").x, c.part("L5.pv").y
+    hand.click(hand.dot("L5.pv"))
+    hand.click((x + 120, y))
+    for across in (90, 160, 131):
+        hand.move((x + across, y - 70))
+        assert [tuple(map(round, p)) for p in c.sketch[1:]] == [(x + across, y), (x + across, y - 70)]
+    hand.click((x + 131, y - 70))
+    hand.move((x + 200, y - 95))
+    assert [tuple(map(round, p)) for p in c.sketch[1:]] == [(x + 131, y), (x + 131, y - 95), (x + 200, y - 95)]
+    hand.key(Qt.Key.Key_Escape)
+
+
+def test_a_moved_part_clicks_into_line(window, two, hand):
+    a, b, _ = two
+    c = window.canvas
+    hand.drag(hand.dot(a), (c.part(b).x, c.part(b).y))
+    x, y = c.part(b).x, c.part(b).y
+    hand.drag((x, y), (x + 40, y + 4))
+    assert c.part(b).y == c.part(a).y and len(c.lines_of["w1"].points) == 2
+    hand.drag((c.part(b).x, y), (c.part(b).x, y + 4), SHIFT)
+    hand.drag((c.part(b).x, c.part(b).y), (c.part(b).x + 40, c.part(b).y + 30))
+    assert c.part(b).y >= y + 29
+
+
+def test_box_to_the_right_and_to_the_left(window, folder, hand):
+    window.open(folder / "pd14.col.json")
+    settle(window)
+    c, view = window.canvas, window.document.view
+    exc, inh = c.part("L4.exc"), c.part("L4.inh")
+    corner = (exc.x - 45, exc.y - 45), (inh.x + 60, inh.y + 45)
+    hand.drag(*corner)
+    assert {k for k in c.selection if k in view.parts} == {"L4.exc", "L4.inh"}
+    lines = {k for k in c.selection if k in view.lines}
+    assert lines and all({view.lines[k].a, view.lines[k].b} <= {"L4.exc", "L4.inh"} for k in lines)
+    assert c.lit == lines and c.near == {"L4.exc", "L4.inh"}
+    pick(window, "wire color", "Green")
+    assert set(window.document.state["colors"].values()) == {"green"}
+    c.choose(None)
+    hand.drag((exc.x + 30, exc.y + 30), (exc.x + 10, exc.y - 30), Qt.KeyboardModifier.ControlModifier)
+    assert "L4.exc" in c.selection and "L4.inh" not in c.selection
+    assert {k for k in c.selection if k in view.lines} > {k for k in lines if view.lines[k].a != view.lines[k].b}
+    hand.click((inh.x, inh.y), Qt.KeyboardModifier.ControlModifier)         # and a click adds one more
+    assert "L4.inh" in c.selection
+    hand.click((-600, -300))
+    assert not c.selection and not c.lit
+
+
+def test_panels_can_be_put_away(window, folder):
+    window.open(folder / "pair.col.json")
+    window.show()
+    settle(window)
+    wide = window.canvas.width()
+    for name, act in window.panel_acts.items():
+        act.trigger()
+        assert not window.panel_shown(name)
+    settle(window)
+    assert window.canvas.width() > wide + 400 and window.settings.value("panel/parts") == "off"
+    window.only_drawing()
+    assert all(window.panel_shown(n) for n in window.SIZES)
+    settle(window)
+    assert abs(window.canvas.width() - wide) < 30
+    window.down.setSizes([2000, 0]), window._panels_dragged()
+    assert not window.panel_shown("problems") and not window.panel_acts["problems"].isChecked()
+    window.panel_acts["problems"].trigger()
+    settle(window)
+    assert window.panel_shown("problems") and window.down.sizes()[1] > 60
+    window.panel_acts["settings"].trigger()
+    window.only_drawing(), window.only_drawing()
+    assert window.panel_shown("parts") and not window.panel_shown("settings")
+    window.hide()
+
+
 def test_only_wires_in_the_way_move(window, hand, two):
     a, b, c = two
     y = window.canvas.part(a).y
@@ -395,7 +550,7 @@ def test_only_wires_in_the_way_move(window, hand, two):
     one, two_ = (window.canvas.lines_of[k].points for k in ("w1", "w2"))
     window.document.add_device("background", 80, y)
     settle(window)
-    assert window.canvas.lines_of["w1"].points != one and window.canvas.lines_of["w2"].points == two_
+    assert window.canvas.lines_of["w1"].points != one and window.canvas.lines_of["w2"].points[-1] == two_[-1]
 
 
 # -- moving parts and the view -----------------------------------------------------------------

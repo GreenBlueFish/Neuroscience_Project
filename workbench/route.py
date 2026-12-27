@@ -13,7 +13,7 @@ THROUGH = 4000          # crossing a part is the last resort, not forbidden
 SHARED = 0.3            # going along a wire from the same part costs less, so they run as one
 LANE = 6                # the gap between wires side by side
 NEAR = 160              # how far around the straight way to look for parts
-SLIDE = 12              # how far a wire may move along the side of a part
+SLIDE = 17              # how far a wire may move along the side of a part
 
 
 class Blocks:

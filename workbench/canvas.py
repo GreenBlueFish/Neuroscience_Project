@@ -5,10 +5,10 @@ from dataclasses import replace
 from time import perf_counter
 
 from PySide6.QtCore import QEvent, QPointF, QRectF, Qt, QTimer, Signal
-from PySide6.QtGui import QFont, QGuiApplication, QIcon, QPainter, QPainterPath, QPen, QPixmap, QPolygonF
+from PySide6.QtGui import QColor, QFont, QGuiApplication, QIcon, QPainter, QPainterPath, QPen, QPixmap, QPolygonF
 from PySide6.QtWidgets import QGraphicsItem, QGraphicsScene, QGraphicsView, QMenu
 
-from . import symbols
+from . import ends, symbols
 from . import view as V
 from .document import Refused
 from .route import MARGIN, SLIDE, Blocks, Lanes, corner, crosses, find, joints, tidy
@@ -16,6 +16,7 @@ from .theme import PAINTS, paint
 
 PART_DATA = "application/x-workbench-part"
 CLOSE = 8                   # how near the mouse must be to a dot or a line, in pixels
+CLEAR = 8                   # how close to a part a stretch can be pushed
 FARTHEST, CLOSEST = 0.0001, 40     # only where the arithmetic of the screen gives out
 SLICE = 0.012               # seconds of routing between two screen updates
 
@@ -38,6 +39,8 @@ class PartItem(QGraphicsItem):
 
     def paint(self, painter, option, widget=None):
         c = self.canvas
+        if c.selection and self.part.key not in c.near:
+            painter.setOpacity(0.4)
         symbols.draw(painter, self.part, c.theme, option.levelOfDetailFromTransform(painter.worldTransform()),
                      self.part.key in c.selection, c.wired.get(self.part.key, ()), c.tints.get(self.part.key))
 
@@ -47,7 +50,8 @@ class LineItem(QGraphicsItem):
         super().__init__()
         self.canvas, self.line = canvas, line
         self.points, self.path = [], QPainterPath()
-        self.raw, self.joints = [], []
+        self.raw, self.laid, self.joints = [], [], []       # as routed, with its ends moved to their spots
+        self.branches = set()
         self.setZValue(2)
 
     def show_points(self, points):
@@ -63,10 +67,11 @@ class LineItem(QGraphicsItem):
         scale = option.levelOfDetailFromTransform(painter.worldTransform())
         c, line = self.canvas, self.line
         chosen = line.key in c.selection
-        lit = not chosen and c.lit and (line.a in c.lit or line.b in c.lit)
-        if c.only and not chosen and not lit:
+        lit = line.key in c.lit
+        if c.only and not lit:
             return
-        color = c.theme.color("accent" if chosen else "rule") if chosen or line.paused or c.lit and not lit \
+        chosen = chosen and len(c.selection) == 1       # with more, each keeps its own colour
+        color = c.theme.color("accent" if chosen else "rule") if chosen or line.paused or c.selection and not lit \
             else c.color_of(line)
         wide = chosen or lit
         pen = QPen(color, max(2.4 if chosen else 2 if lit else 1.4, (1.6 if wide else 0.9) / scale))
@@ -153,18 +158,20 @@ class Canvas(QGraphicsView):
         self.setAcceptDrops(True)
         self.grabGesture(Qt.GestureType.PinchGesture)
 
+        self.lines_of, self.touching = {}, {}
         self.selection, self.wired = set(), {}
         self.colors = "effect"          # how wires are coloured: plain, effect, layer or part
         self.only = False               # show no wires but those of what is selected
         self.tints = {}                 # part key -> its colour, when it is not the usual one
         self.frozen = False             # only for looking, as with an old checkpoint
-        self.items_of, self.lines_of = {}, {}       # key -> the item drawn for it
+        self.items_of = {}                          # part key -> its item, as lines_of has for lines
         self.drawn = {}                             # key -> the Part as it is on the screen
         self.moving = {}                            # key -> a Part being dragged
         self.bent = {}                              # line key -> its bends while a part is dragged
-        self.touching = {}                          # part key -> the lines at it
         self.blocks, self.lanes = Blocks(), Lanes()
         self.waiting = {}                           # lines that still need a path
+        self.landing_at = {}                        # parts whose wires still need their spots
+        self.spots = {}                             # (line key, end) -> where it meets its part
         self.router = QTimer(self, interval=0, timeout=self._route_some)
         self.edge = QTimer(self, interval=16, timeout=self._follow_edge)
 
@@ -188,12 +195,18 @@ class Canvas(QGraphicsView):
 
     @selection.setter
     def selection(self, keys):
-        """The wires of selected parts are lit and the others step back."""
+        """What is selected is lit, and the rest steps back.
+
+        With only parts selected, all their wires are lit. With wires selected too, only those are.
+        """
         self._selection = set(keys)
-        parts = self.document.view.parts
-        self.lit = {k for k in self._selection if k in parts} if len(self._selection) < 40 else set()
-        for item in getattr(self, "lines_of", {}).values():
-            on = item.line.key in self._selection or item.line.a in self.lit or item.line.b in self.lit
+        view = self.document.view
+        parts = {k for k in self._selection if k in view.parts}
+        lines = self._selection - parts
+        self.lit = set(lines) if lines else {k for p in parts for k in self.touching.get(p, ())}
+        self.near = parts | {end for k in self.lit if k in view.lines for end in (view.lines[k].a, view.lines[k].b)}
+        for item in self.lines_of.values():
+            on = item.line.key in self.lit
             item.setZValue(2.5 if on else 2)
 
     # -- colours -------------------------------------------------------------------
@@ -267,7 +280,10 @@ class Canvas(QGraphicsView):
                 self.drawn[key] = part
                 self._block(key, part)
         for key in [k for k in self.lines_of if k not in view.lines]:
-            self.scene().removeItem(self.lines_of.pop(key))
+            item = self.lines_of.pop(key)
+            self.landing_at |= {item.line.a: None, item.line.b: None}
+            self.spots.pop((key, 0), None), self.spots.pop((key, 1), None)
+            self.scene().removeItem(item)
             self.lanes.drop(key)
             self.waiting.pop(key, None)
 
@@ -290,6 +306,7 @@ class Canvas(QGraphicsView):
                     (line.site, line.a, line.b, line.a_pin, line.b_pin):
                 item.bends = path
                 new.append(key)
+                self.landing_at |= {old.a: None, old.b: None}
             item.update()
         self._tint()
         self._reroute(new, shift)
@@ -339,7 +356,12 @@ class Canvas(QGraphicsView):
             key = next(iter(self.waiting))
             del self.waiting[key]
             self._route(key)
-        if self.waiting:
+        while self.landing_at and not self.waiting and perf_counter() < stop:
+            key = next(iter(self.landing_at))
+            del self.landing_at[key]
+            if self.part(key):
+                self._land(key)
+        if self.waiting or self.landing_at:
             self.router.start()
         else:
             self.router.stop()
@@ -371,20 +393,123 @@ class Canvas(QGraphicsView):
                                       family)
         self.lanes.add(key, points, family if not bends else None)
         item.raw = points
-        item.joints = joints(points, trunk)
+        item.branches = set(joints(points, trunk))
+        self._show(item)
+        self.landing_at |= {line.a: None, line.b: None}
+
+    def _spot(self, item, end):
+        """(side, way) where this end of a line meets its part, or None where it has a fixed place."""
+        line = item.line
+        part = self.part(line.b if end else line.a)
+        if part.group in ("chip", "pin") or len(item.raw) < 2:
+            return None
+        (x, y), beside = item.raw[-1 if end else 0], item.raw[-2 if end else 1]
+        if end and line.site != "soma" and part.stem:
+            return ("tip", 1) if not self.dendrites and y <= part.y - V.BODY - V.STEM + 1 else None
+        if upright((x, y), beside) and y < part.y and not level((x, y), beside):
+            return "top", 1
+        return ("right" if x > part.x else "left"), 0
+
+    def _land(self, key):
+        """Share out the spots on each side of a part among the wires there."""
+        part, sides, where = self.part(key), {}, {}
+        lines = sorted(k for k in self.touching.get(key, ()) if k in self.lines_of)
+        for k in lines:
+            item = self.lines_of[k]
+            for end in (0, 1):
+                self.spots.pop((k, end), None) if (item.line.b if end else item.line.a) == key else None
+                if (item.line.b if end else item.line.a) != key or k in self.waiting:
+                    continue
+                spot = self._spot(item, end)
+                if spot is None:
+                    continue
+                side, way = spot
+                if side == "tip":
+                    self.spots[k, end] = way, part.x
+                    continue
+                # Everything a part sends out on one side leaves from one spot.
+                name = ("", "") if not end else (item.line.a, k)
+                turn = ends.turn(item.raw[::-1] if end else item.raw, way)
+                sides.setdefault((side, way), {}).setdefault(name, []).append(turn)
+                where[k, end] = (side, way), name
+        for (side, way), groups in sides.items():
+            low, high = ends.room(part.kind, side == "top")
+            sides[side, way] = ends.spread(*ends.order(groups), low, high)
+        for spot, (side, name) in where.items():
+            self.spots[spot] = side[1], (part.x if side[1] else part.y) + sides[side][name]
+        for k in lines:
+            if k not in self.waiting:
+                self._show(self.lines_of[k])
+
+    def _show(self, item):
+        """Draw a line from its path, with each end brought to its spot on the outline."""
+        points, line = list(item.raw), item.line
+        was = dict(zip(points, points))
+        for end in (0, 1):
+            way, place = self.spots.get((line.key, end), (None, None))
+            if way is None or len(points) < 2:
+                continue
+            part = self.part(line.b if end else line.a)
+            points = points[::-1] if end else points
+            here, beside = points[0], points[1]
+            if not (upright if way else level)(here, beside) or abs(here[1 - way] - place) < 0.01:
+                points = points[::-1] if end else points
+                continue
+            moved = ends.shift(points, way, place) if self._spot(item, end)[0] != "tip" else None
+            if moved:
+                n = len([p for p, q in zip(points, moved) if p != q])
+                stretch = [*moved[:n], *moved[n:n + 1]]
+                box = [f(p[i] for p in stretch) + by for f, by in ((min, -1), (max, 1)) for i in (0, 1)]
+                own = {line.a, line.b, line.a + "\n", line.b + "\n"}
+                old = points[:n + 1]
+                own = [self.blocks.rects.get(k) for k in own]
+                if any(any(crosses(p, q, r, 0.5) for p, q in zip(stretch, stretch[1:])) and
+                       not any(crosses(p, q, r, 0.5) for p, q in zip(old, old[1:]))
+                       for r in self.blocks.near(box) if r not in own):
+                    moved = None
+            if moved:
+                for p, q in zip(points, moved):
+                    was[p] = q
+            else:                       # a small step just before the part
+                far = 1 if beside[way] > here[way] else -1
+                at = here[way] + far * min(MARGIN, abs(beside[way] - here[way]) / 2)
+                step = [(here[way], place), (at, place), (at, here[1 - way])]
+                moved = [p if way == 0 else p[::-1] for p in step] + points[1:]
+            points = moved[::-1] if end else moved
+        item.laid = points
+        item.joints = [was[p] for p in item.branches if p in was]
         item.show_points(self._trim(points, line))
+
+    def show_bends(self, key, bends):
+        """Show a wire with these bends while they are being moved. Returns the bends to keep."""
+        item = self.lines_of[key]
+        line = item.line
+        starts = self.ports(self.part(line.a), line.a_pin, out=True)
+        goals = self.ports(self.part(line.b), line.b_pin, line.site)
+        if bends:
+            a, b = self.part(line.a), self.part(line.b)
+            bends = clear(bends, starts, (a.x, a.y))
+            bends = clear(bends[::-1], goals, (b.x, b.y))[::-1]
+            bends = [(round(x, 1), round(y, 1)) for x, y in bends]          # as the file keeps them
+            item.raw = through(starts, bends, goals, self.blocks)
+            item.branches = set()
+        for part in {line.a, line.b}:
+            self._land(part)
+        return bends
 
     def _trim(self, points, line):
         """Bring both ends right up to the outlines."""
         points = [tuple(p) for p in points]
-        for end, key, pin in ((0, line.a, line.a_pin), (-1, line.b, line.b_pin)):
+        for end, key in ((0, line.a), (-1, line.b)):
             part = self.part(key)
-            if part.group in ("chip", "pin") or (end and line.site != "soma"):
+            if part.group in ("chip", "pin") or (end and line.site != "soma" and part.stem) or len(points) < 2:
                 continue
-            x, y = points[end]
-            if abs(x - part.x) > V.BODY - 2:
+            (x, y), beside = points[end], points[-2 if end else 1]
+            if level((x, y), beside):
                 side = 1 if x > part.x else -1
-                points[end] = (part.x + side * (symbols.edge(part.kind, side, y - part.y) + 1), y)
+                points[end] = (part.x + side * symbols.edge(part.kind, side, y - part.y), y)
+            elif upright((x, y), beside) and y < part.y:
+                points[end] = (x, part.y - symbols.edge(part.kind, -1, x - part.x, True))
         return points
 
     # -- where wires meet parts ------------------------------------------------------
@@ -471,7 +596,7 @@ class Canvas(QGraphicsView):
         best = None
         for item in self.scene().items(box, Qt.ItemSelectionMode.IntersectsItemBoundingRect):
             if not isinstance(item, LineItem) or self.only and not (
-                    item.line.key in self.selection or {item.line.a, item.line.b} & self.lit):
+                    item.line.key in self.lit):
                 continue
             for i, (a, b) in enumerate(zip(item.points, item.points[1:])):
                 far = gap(where, a, b)
@@ -665,6 +790,9 @@ class Canvas(QGraphicsView):
             if rect.contains(pixel):
                 return self.split_or_join(layer)
         more = bool(event.modifiers() & (Qt.KeyboardModifier.ShiftModifier | Qt.KeyboardModifier.ControlModifier))
+        if event.modifiers() & Qt.KeyboardModifier.ControlModifier:     # a box from anywhere, or one more by a click
+            line = self.line_at(where)
+            return self._use(Box(self, where, set(self.selection), self.part_at(where) or line and line[0]))
         dot = self.dot_at(where)
         if dot:
             return self._use(Wire(self, *dot, pixel))
@@ -996,8 +1124,12 @@ class Canvas(QGraphicsView):
             painter.setPen(QPen(accent, max(2, 1.6 / scale)))
             painter.drawPath(rounded(self.sketch))
         if isinstance(self.tool, Box) and self.tool.rect:
-            painter.setPen(QPen(accent, 1 / scale))
-            painter.setBrush(self.theme.color("accent", 24))
+            touch = self.tool.touch
+            painter.setPen(QPen(paint("green", self.theme) if touch else accent, 1.2 / scale,
+                                Qt.PenStyle.DashLine if touch else Qt.PenStyle.SolidLine))
+            fill = QColor(paint("green", self.theme) if touch else accent)
+            fill.setAlpha(24)
+            painter.setBrush(fill)
             painter.drawRect(self.tool.rect)
         if self.dragging:
             painter.setOpacity(0.6)
@@ -1103,6 +1235,24 @@ def leg(ports, bend, beyond, blocks):
     return find(ports, corner(bend, beyond) if beyond else corner(bend), blocks)
 
 
+def clear(bends, ports, middle):
+    """Keep the first bend, and the stretch it is on, just outside the part it is joined to."""
+    for way in (0, 1):                  # a port on the side, then one on top
+        across = [p for p in ports if p[2 + way] and abs(bends[0][1 - way] - p[1 - way]) <= (SLIDE if len(ports) > 1 else 1)]
+        inside = [p for p in across if min(p[way] + p[2 + way] * CLEAR, middle[way]) - 0.01
+                  < bends[0][way] < max(p[way] + p[2 + way] * CLEAR, middle[way]) + 0.01]
+        if inside:
+            port = inside[0]
+            old, new = bends[0][way], port[way] + port[2 + way] * CLEAR
+            kept = list(bends)
+            for i, bend in enumerate(bends):
+                if abs(bend[way] - old) > 0.01:
+                    break
+                kept[i] = (new, bend[1]) if way == 0 else (bend[0], new)
+            return kept
+    return bends
+
+
 def level(a, b):
     return abs(a[1] - b[1]) < 1
 
@@ -1137,24 +1287,41 @@ class Pan(Tool):
 
 
 class Box(Tool):
-    """Drag over empty canvas to select what is inside."""
+    """Drag over empty canvas to select parts and wires.
+
+    To the right, it takes what is completely inside. To the left, everything it touches.
+    """
     follows = True
 
-    def __init__(self, canvas, where, keep):
+    def __init__(self, canvas, where, keep, under=None):
         super().__init__(canvas)
-        self.from_, self.keep, self.rect = where, keep, None
+        self.under = under          # what a plain click here would add or take away
+        self.from_, self.keep, self.rect, self.touch = where, keep, None, False
 
     def move(self, where, pixel, keys):
-        self.rect = QRectF(self.from_, where).normalized()
-        c = self.canvas
-        inside = {k for k, p in c.drawn.items() if self.rect.intersects(QRectF(QPointF(*p.rect[:2]), QPointF(*p.rect[2:])))}
-        inside |= {k for k, i in c.lines_of.items() if self.rect.contains(i.box.adjusted(14, 14, -14, -14))}
+        if self.rect is None and (where - self.from_).manhattanLength() * self.canvas.zoom_now < 4:
+            return
+        self.rect, self.touch = QRectF(self.from_, where).normalized(), where.x() < self.from_.x()
+        c, box = self.canvas, self.rect
+        takes = box.intersects if self.touch else box.contains
+        inside = {k for k, p in c.drawn.items()
+                  if takes(QRectF(p.x - V.BODY, p.y - V.BODY, 2 * V.BODY, 2 * V.BODY) if p.group in ("cell", "device")
+                           else QRectF(QPointF(*p.rect[:2]), QPointF(*p.rect[2:])))}
+        rect = box.left(), box.top(), box.right(), box.bottom()
+        for k, item in c.lines_of.items():
+            if not item.points:
+                continue
+            if self.touch:
+                if box.intersects(item.box) and any(crosses(a, b, rect) for a, b in zip(item.points, item.points[1:])):
+                    inside.add(k)
+            elif all(rect[0] <= x <= rect[2] and rect[1] <= y <= rect[3] for x, y in item.points):
+                inside.add(k)
         c.selection = self.keep | inside
         c.scene().update()
 
     def release(self, where, keys):
         if self.rect is None:
-            self.canvas.selection = self.keep
+            self.canvas.selection = self.keep ^ ({self.under} if self.under else set())
         self.canvas._use(None)
         self.canvas.scene().update()
         self.canvas.chosen.emit()
@@ -1176,8 +1343,10 @@ class Move(Tool):
         c, by = self.canvas, where - self.from_
         if self.by is None and by.manhattanLength() * c.zoom_now < 4:
             return
-        self.by = by
         parts = c.document.view.parts
+        if len(self.keys) == 1 and not keys & Qt.KeyboardModifier.ShiftModifier:
+            by = self._line_up(parts[self.keys[0]], by)
+        self.by = by
         c.moving = {k: replace(parts[k], x=parts[k].x + by.x(), y=parts[k].y + by.y()) for k in self.keys}
         c.bent = self._stretched()
         c.sync()
@@ -1195,6 +1364,20 @@ class Move(Tool):
         c._use(None)
         c.sync()
         c.chosen.emit()
+
+    def _line_up(self, part, by):
+        """Click into line with a part it is wired to, so the wire between them is straight."""
+        c, near = self.canvas, 6 / max(self.canvas.zoom_now, 0.5)
+        if part.group not in ("cell", "device"):
+            return by
+        x, y = part.x + by.x(), part.y + by.y()
+        joined = {end for k in c.touching.get(part.key, ()) for end in (c.lines_of[k].line.a, c.lines_of[k].line.b)}
+        others = [c.part(k) for k in sorted(joined - {part.key}) if c.part(k).group in ("cell", "device")]
+        for other in sorted(others, key=lambda o: abs(o.y - y))[:1]:
+            y = other.y if abs(other.y - y) <= near else y
+        for other in sorted(others, key=lambda o: abs(o.x - x))[:1]:
+            x = other.x if abs(other.x - x) <= near else x
+        return QPointF(x - part.x, y - part.y)
 
     def _stretched(self):
         """Wires shaped by hand keep their shape. Only the end at a moved part follows it."""
@@ -1243,7 +1426,7 @@ class Wire(Tool):
             dx, dy = where.x() - self.port[0], where.y() - self.port[1]
             way = (-1 if dx > 0 else 1, 0) if abs(dx) > abs(dy) else (0, -1 if dy > 0 else 1)
             goal = (where.x(), where.y(), *way)
-            c.sketch = find(starts, [goal], c.blocks)
+            c.sketch = find([self.port], [goal], c.blocks)
 
     def aim_at(self, where):
         """The target here, if a line from the start to it makes sense."""
@@ -1278,19 +1461,44 @@ class HandWire(Wire):
         self.bends = []
         self.left = False           # the mouse has been away from the start
 
-    def _snap(self, where, keys):
-        """The next bend: level with or right above the last one, unless Shift is held."""
-        point = (where.x(), where.y())
-        if keys & Qt.KeyboardModifier.ShiftModifier:
-            return point
-        last = self.bends[-1] if self.bends else self._first(point)
-        if abs(point[0] - last[0]) >= abs(point[1] - last[1]):
-            return point[0], last[1]
-        return last[0], point[1]
+    def _stub(self):
+        """Just outside the dot, where the wire can first turn."""
+        x, y, dx, dy = self.port[:4]
+        return x + dx * MARGIN, y + dy * MARGIN
 
-    def _first(self, toward):
-        c = self.canvas
-        return aim(c.ports(c.part(self.start[0]), self.start[1], out=True), toward)
+    def _path(self, where, keys):
+        """(bends, end): the corners so far and where the wire is now.
+
+        A click fixes the stretch being drawn, but not how far along it the wire turns. So the
+        last corner follows the mouse along its stretch until the next click. The wire always
+        leaves straight out of the dot it was started from.
+        """
+        point = (where.x(), where.y())
+        x, y, dx, dy = self.port[:4]
+        free = bool(keys & Qt.KeyboardModifier.ShiftModifier)
+        if self.bends:
+            bends = list(self.bends)
+            before, last = bends[-2] if len(bends) > 1 else (x, y), bends[-1]
+            if free:
+                return bends, point
+            if not level(before, last) and not upright(before, last):
+                flat = abs(point[0] - last[0]) >= abs(point[1] - last[1])
+                return bends, (point[0], last[1]) if flat else (last[0], point[1])
+            way = 0 if level(before, last) else 1
+            along = point[way]
+            if len(bends) == 1:                     # not back into the part it comes from
+                out = (dx, dy)[way]
+                along = max(along * out, (x, y)[way] * out + MARGIN) * out
+            bends[-1] = (along, last[1]) if way == 0 else (last[0], along)
+            return bends, (along, point[1]) if way == 0 else (point[0], along)
+        stub = self._stub()
+        if free:
+            return [stub], point
+        ahead = (point[0] - x) * dx + (point[1] - y) * dy
+        aside = abs(point[1] - y) if dx else abs(point[0] - x)
+        if ahead >= MARGIN and ahead >= aside:
+            return [], (point[0], y) if dx else (x, point[1])
+        return [stub], (stub[0], point[1]) if dx else (point[0], stub[1])
 
     def _finish(self, target, keys):
         """(the bends to keep, the whole path). The last piece finds its own way to the target."""
@@ -1300,20 +1508,33 @@ class HandWire(Wire):
         if not self.bends:
             if target[0] == self.start[0]:
                 starts, goals = starts[:1], goals[1:] or goals
-            path = find(starts, line_up(starts, goals), c.blocks)
-        else:
-            path = through(starts, self._kept(starts, goals, keys), goals, c.blocks)
-        return self._kept(starts, goals, keys), path
-
-    def _kept(self, starts, goals, keys):
-        """The bends as clicked. With Shift, a short straight piece joins a slanted one to the part."""
+            return [], find(starts, line_up(starts, goals), c.blocks)
         bends = list(self.bends)
-        if bends and keys & Qt.KeyboardModifier.ShiftModifier:
-            for ports, at in ((starts, 0), (goals, len(bends))):
-                x, y, dx, dy = max(ports, key=lambda p: (bends[min(at, len(bends) - 1)][0] - p[0]) * p[2]
-                                   + (bends[min(at, len(bends) - 1)][1] - p[1]) * p[3])[:4]
-                bends.insert(at if not at else len(bends), (x + dx * MARGIN, y + dy * MARGIN))
-        return bends
+        last, before = bends[-1], bends[-2] if len(bends) > 1 else self.port[:2]
+        if keys & Qt.KeyboardModifier.ShiftModifier:        # a short straight piece joins a slanted one
+            x, y, dx, dy = max(goals, key=lambda p: (last[0] - p[0]) * p[2] + (last[1] - p[1]) * p[3])[:4]
+            bends.append((x + dx * MARGIN, y + dy * MARGIN))
+            return bends, through(starts, bends, goals, c.blocks)
+        tries = [bends]
+        for x, y, dx, dy in (g[:4] for g in goals):         # turn where that leads straight into the target
+            if level(before, last):
+                turn = [(x + dx * MARGIN, last[1]), (x + dx * MARGIN, y)] if dx else [(x, last[1])]
+            elif upright(before, last):
+                turn = [(last[0], y)] if dx else [(last[0], y + dy * MARGIN), (x, y + dy * MARGIN)]
+            else:
+                continue
+            tries.append([*bends[:-1], *turn])
+
+        def cost(bends):
+            path = through(starts, bends, goals, c.blocks)
+            box = [f(p[i] for p in path) for f in (min, max) for i in (0, 1)]
+            near = c.blocks.near(box)
+            pieces = list(zip(path, path[1:]))
+            return sum(math.dist(a, b) for a, b in pieces) + 45 * len(path) + \
+                4000 * sum(crosses(a, b, r, 1) for a, b in pieces for r in near)
+        best = min(tries, key=cost)
+        path = through(starts, best, goals, c.blocks)
+        return best, path
 
     def move(self, where, pixel, keys):
         c = self.canvas
@@ -1323,9 +1544,8 @@ class HandWire(Wire):
         if c.target:
             c.sketch = self._finish(c.target, keys)[1]
         else:
-            points = [*self.bends, self._snap(where, keys)]
-            starts = c.ports(c.part(self.start[0]), self.start[1], out=True)
-            c.sketch = [*leg(starts, points[0], points[1] if len(points) > 1 else None, c.blocks), *points[1:]]
+            bends, end = self._path(where, keys)
+            c.sketch = [self.port[:2], *bends, end]
 
     def press(self, where, keys):
         c = self.canvas
@@ -1335,7 +1555,9 @@ class HandWire(Wire):
             c._use(None)
             c.join_up(self.start, target, bends)
         elif c.part_at(where) != self.start[0]:
-            self.bends.append(self._snap(where, keys))
+            bends, end = self._path(where, keys)
+            if math.dist(end, bends[-1] if bends else self.port[:2]) > 1:
+                self.bends = [*bends, end]
         c.viewport().update()
 
     def release(self, where, keys):
@@ -1344,6 +1566,8 @@ class HandWire(Wire):
     def take_back(self):
         if self.bends:
             self.bends.pop()
+            if self.bends == [self._stub()]:        # it came with the first click
+                self.bends = []
             self.move(self.canvas.mouse, None, Qt.KeyboardModifier.NoModifier)
             self.canvas.viewport().update()
         else:
@@ -1358,7 +1582,7 @@ class Bend(Tool):
         super().__init__(canvas)
         self.again = again          # it was already selected, so a plain click means the next one
         self.key, self.piece, self.bend, self.from_ = key, piece, bend, where
-        self.points = list(canvas.lines_of[key].points)
+        self.points = list(canvas.lines_of[key].laid)       # from the edge of the parts, not their outline
         self.new = None
 
     def move(self, where, pixel, keys):
@@ -1366,8 +1590,8 @@ class Bend(Tool):
         if self.new is None and by.manhattanLength() * self.canvas.zoom_now < 4:
             return
         free = keys & Qt.KeyboardModifier.ShiftModifier
-        self.new = self._bend(by, free) if self.bend is not None else self._slide(by)
-        self.canvas.lines_of[self.key].show_points(self.new)
+        self.new = tidy(self._bend(by, free) if self.bend is not None else self._slide(by))[1:-1]
+        self.new = self.canvas.show_bends(self.key, self.new)        # what you see is what is kept
 
     def _stub(self, i, j):
         """A point just outside a part, so the wire still leaves it straight."""
@@ -1427,9 +1651,8 @@ class Bend(Tool):
     def release(self, where, keys):
         c = self.canvas
         c._use(None)
-        if self.new:
-            kept = tidy(self.new)
-            c.document.bend(self.key, kept[1:-1] or None)
+        if self.new is not None:
+            c.document.bend(self.key, self.new or None)
             c.sync()
         elif self.again:
             here = c.lines_here(where)

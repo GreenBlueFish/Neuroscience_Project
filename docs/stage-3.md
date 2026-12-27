@@ -133,7 +133,8 @@ There are two ways, and you never have to switch modes. Dragging lets the app ch
 
 1. Click a dot or a pin. A straight line follows the mouse.
 2. Click to make a bend, and again for each one after that.
-3. Click the target to finish. Backspace takes back the last bend, and Escape cancels.
+3. Until the next click, the last corner slides along with the mouse, so you can line it up.
+4. Click the target to finish. Backspace takes back the last bend, and Escape cancels.
 
 Lines made by hand snap to level or upright. Holding Shift allows any angle.
 
@@ -151,6 +152,19 @@ Backgrounds and stimulators can only start a wire. Recorders and probes have no 
 The app never undoes your work on a wire. Once you change a path, it is yours, and moving a part only stretches the ends of the wire. Wires you have not touched find a new path when a part they connect to moves, or when something is put in their way. Other wires stay where they are.
 
 Wires that leave the same part share a path, with a dot where they branch. Clicking a shared stretch again picks the next wire on it. Other wires that run side by side keep a small gap.
+
+Wires that arrive at a cell get evenly spaced spots on its outline, in the order they come from. A single wire lands in the middle. A part you move clicks into line with a part it is wired to, unless you hold Shift.
+
+### Selecting
+
+- **Box to the right:** selects what is completely inside, wires included.
+- **Box to the left:** selects everything it touches.
+- **Crowded places:** hold Ctrl to start a box on top of a wire or a cell.
+- **Highlighting:** whatever is not selected fades. A box around two cells leaves only the wires between them lit.
+
+### Panels
+
+The parts list, the settings and the problems box can each be put away under **Panels**. F11 leaves only the drawing. The app remembers what you put away.
 
 ### Colours and tidying
 
@@ -334,6 +348,7 @@ workbench/
   document.py    the open chip, edits, undo, names, automatic saving
   checkpoints.py keeps, lists and brings back checkpoints
   canvas.py      bands, parts, wires, mouse
+  ends.py        where wires meet a part
   symbols.py     one small drawing function per kind of part
   layout.py      places parts that have no position
   route.py       finds a path for a wire
@@ -439,7 +454,7 @@ You then try it by hand on your laptop, since tests cannot tell whether it feels
 
 ## Results
 
-110 tests cover the app, and all of them pass on Windows and Linux with Python 3.11 and 3.14. They drive the real window with a simulated mouse and keyboard, with no screen. Rowan first tried it by hand on Dec 27. That led to the shared paths, colours, Tidy up, larger text boxes, and layers that shrink back.
+138 tests cover the app, and all of them pass on Windows and Linux with Python 3.11 and 3.14. They drive the real window with a simulated mouse and keyboard, with no screen. Rowan first tried it by hand on Dec 27. That led to the shared paths, colours, Tidy up, larger text boxes, and layers that shrink back.
 
 | Check | Result |
 | --- | --- |

@@ -4,7 +4,7 @@ import math
 
 from colfile import fields as F
 from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QFont, QPainterPath, QPen, QPolygonF
+from PySide6.QtGui import QColor, QFont, QPainterPath, QPen, QPolygonF, QTransform
 
 from .view import BODY, CHIP_HEAD, CHIP_WIDTH, PIN_ROW, STEM, TAG_HEIGHT, TAG_WIDTH, chip_height, pin_spot
 
@@ -30,7 +30,7 @@ def outline(kind):
     elif kind in ("background", "stimulator", "recorder", "probe"):
         path.addRect(QRectF(-B + 1, -B + 1, 2 * B - 2, 2 * B - 2))
     else:
-        path.addRoundedRect(QRectF(-B - 7, -B + 6, 2 * B + 14, 2 * B - 12), 9, 9)
+        path.addRoundedRect(QRectF(-B - 7, -B + 2, 2 * B + 14, 2 * B - 4), 9, 9)
     return path
 
 
@@ -43,20 +43,24 @@ def body(kind):
     return OUTLINES[kind]
 
 
-def edge(kind, side, dy):
-    """How far from the middle the outline is, on one side at one height."""
-    dy = max(-B + 1, min(B - 1, dy))
-    if kind == "pyramidal":
-        return (dy + B) / 2
-    if kind in ("pv", "relay_first", "relay_higher"):
-        return math.sqrt(max((B - 2) ** 2 - dy * dy, 0))
-    if kind == "reticular":
-        return (B + 8) * math.sqrt(max(1 - (dy / (B - 7)) ** 2, 0))
-    if kind == "stellate":
-        return max(B * 0.95 - abs(dy + 6) * 1.9, B * 0.45)
-    if kind in ("sst", "vip", "inhibitory"):
-        return B + 7
-    return B - 1
+EDGES = {}
+
+
+def edge(kind, side, at, top=False):
+    """How far from the middle the outline is, on one side at one height, or on top at one place across."""
+    key = kind, side, round(at, 1), top
+    if key not in EDGES:
+        best = 0
+        for polygon in body(kind).toSubpathPolygons(QTransform.fromScale(8, 8)):
+            points = [(p.x() / 8, p.y() / 8) for p in polygon]
+            for a, b in zip(points, points[1:]):
+                if top:
+                    a, b = a[::-1], b[::-1]
+                if min(a[1], b[1]) <= at <= max(a[1], b[1]):
+                    t = (at - a[1]) / (b[1] - a[1]) if b[1] != a[1] else 0
+                    best = max(best, (a[0] + (b[0] - a[0]) * t) * side)
+        EDGES[key] = best
+    return EDGES[key]
 
 
 def draw(painter, part, theme, scale, selected=False, wired=(), tint=None):

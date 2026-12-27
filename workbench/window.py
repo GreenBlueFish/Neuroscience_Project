@@ -126,6 +126,7 @@ class Window(QMainWindow):
         column.addWidget(self.problem_title), column.addWidget(self.problems, 1)
         self.middle = QStackedWidget()
         self.middle.addWidget(self._start_page()), self.middle.addWidget(self.tabs)
+        self.below = below
         across = QSplitter(Qt.Orientation.Horizontal)
         for widget in (self.parts, self.middle, self.inspector):
             across.addWidget(widget)
@@ -138,8 +139,16 @@ class Window(QMainWindow):
         for splitter in (across, down):
             splitter.setHandleWidth(1)
             splitter.setChildrenCollapsible(False)
+        below.setMinimumHeight(0)
+        self.problems.setMinimumHeight(0)
+        down.setCollapsible(1, True)            # drag it all the way down to put it away
+        across.setCollapsible(0, True), across.setCollapsible(2, True)
+        across.splitterMoved.connect(self._panels_dragged), down.splitterMoved.connect(self._panels_dragged)
+        self.across, self.down = across, down
         self.setCentralWidget(down)
         self._toolbar()
+        for name in self.SIZES:
+            self.show_panel(name, self.settings.value(f"panel/{name}") != "off")
         self.statusBar()            # there from the start, so nothing jumps when it speaks
 
         self.saver = QTimer(self, singleShot=True, interval=SAVE_AFTER, timeout=self.save_all)
@@ -231,6 +240,22 @@ class Window(QMainWindow):
         self.wires.setMenu(wires)
         bar.addWidget(self.wires)
         self.dendrites = add("Show dendrites", self._dendrites, check=True)
+        panels = QMenu(self)
+        self.panel_acts = {}
+        for name, words, keys in (("parts", "Parts", "Ctrl+1"), ("settings", "Settings", "Ctrl+2"),
+                                  ("problems", "Problems", "Ctrl+3")):
+            act = panels.addAction(words, lambda n=name: self.show_panel(n, self.panel_acts[n].isChecked()))
+            act.setCheckable(True)
+            act.setShortcut(QKeySequence(keys))
+            self.addAction(act)
+            self.panel_acts[name] = act
+        panels.addSeparator()
+        self.alone = panels.addAction("Only the drawing", self.only_drawing)
+        self.alone.setShortcut(QKeySequence("F11"))
+        self.addAction(self.alone)
+        panels_button = QToolButton(text="Panels", popupMode=QToolButton.ToolButtonPopupMode.InstantPopup)
+        panels_button.setMenu(panels)
+        bar.addWidget(panels_button)
         add("Make a checkpoint", self.make_checkpoint, "Ctrl+S", show=False)
         add("Copy", lambda: self.canvas and self.canvas.copy(), "Ctrl+C", show=False)
         add("Cut", self._cut, "Ctrl+X", show=False)
@@ -264,6 +289,50 @@ class Window(QMainWindow):
         bar.addWidget(self.moon)
         self._set_wheel(self.settings.value("wheel") or "auto")
         self._set_colors(self.settings.value("colors") or "effect")
+
+    # -- panels that can be put away -----------------------------------------------------------
+
+    SIZES = {"parts": 158, "settings": 350, "problems": 96}
+
+    def _place_of(self, name):
+        return (self.down, 1) if name == "problems" else (self.across, 0 if name == "parts" else 2)
+
+    def panel_shown(self, name):
+        splitter, i = self._place_of(name)
+        return not splitter.widget(i).isHidden()
+
+    def show_panel(self, name, on):
+        """Put a panel away, or bring it back at the size it had."""
+        splitter, i = self._place_of(name)
+        sizes = splitter.sizes()
+        if on != self.panel_shown(name):
+            if not on and sizes[i] > 20:
+                self.settings.setValue(f"size/{name}", sizes[i])
+            splitter.widget(i).setVisible(on)
+        if on and splitter.sizes()[i] < 20:
+            sizes, large = splitter.sizes(), 1 if splitter is self.across else 0
+            size = int(self.settings.value(f"size/{name}") or self.SIZES[name])
+            sizes[large] = max(sizes[large] - size, 100)
+            sizes[i] = size
+            splitter.setSizes(sizes)
+        self.settings.setValue(f"panel/{name}", "on" if on else "off")
+        self.panel_acts[name].setChecked(on)
+
+    def _panels_dragged(self, *_):
+        """Dragging a panel until it closes is the same as putting it away."""
+        for name in self.SIZES:
+            splitter, i = self._place_of(name)
+            if self.panel_shown(name) and splitter.sizes()[i] == 0:
+                self.show_panel(name, False)
+
+    def only_drawing(self):
+        """Put every panel away, or bring back the ones that were there."""
+        shown = [n for n in self.SIZES if self.panel_shown(n)]
+        if shown:
+            self.settings.setValue("panels", shown)
+        back = self.settings.value("panels") or list(self.SIZES)
+        for name in self.SIZES:
+            self.show_panel(name, not shown and name in ([back] if isinstance(back, str) else back))
 
     def _tidy(self):
         if self.document:
@@ -577,6 +646,7 @@ class Window(QMainWindow):
             return self.problem_title.setText("")
         found, notes = self.document.check()
         self.problem_title.setText(f"Problems: {len(found) or 'none'}")
+        self.panel_acts["problems"].setText(f"Problems ({len(found)})" if found else "Problems")
         here = os.path.normcase(os.path.abspath(self.document.path))
         for problem in found:
             other = os.path.normcase(os.path.abspath(problem.file)) != here
