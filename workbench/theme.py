@@ -41,6 +41,19 @@ class Theme:
         return p
 
 
+# Colours to give to parts and wires, for a light and for a dark canvas. The order is the one
+# used when every part gets its own, so neighbours in it are easy to tell apart.
+PAINTS = {"blue": ("#2468b4", "#6fb1f5"), "orange": ("#c2600a", "#f0a050"), "green": ("#2f7d32", "#76c679"),
+          "purple": ("#7b3fb0", "#c194ee"), "red": ("#c0312f", "#f07f7a"), "teal": ("#0b7f86", "#52c4c9"),
+          "pink": ("#b83280", "#f08cc4"), "yellow": ("#8f7500", "#dcc24a")}
+
+
+def paint(name, theme):
+    """A named colour as it looks in a theme, or None for a name that is not known."""
+    pair = PAINTS.get(name)
+    return QColor(pair[theme.name == "dark"]) if pair else None
+
+
 LIGHT = Theme("light", "#f6f6f4", "#ffffff", "#ffffff", "#f3f3f0", "#dcdbd5", "#1c1c1a", "#77756e",
               "#8b897f", "#2a6a9e", "#b0452c", "#6a6860", "#1f6fd6", "#c22a2a")
 DARK = Theme("dark", "#232322", "#1b1b1a", "#191918", "#222221", "#3c3b38", "#eeede8", "#9b998f",

@@ -36,11 +36,19 @@ is not needed for drawing.
 | Draw at any angle | Hold Shift |
 | Change a path | Drag a stretch or a bend. Double-click adds or removes a bend |
 | Hand a path back to the app | Right-click it, **Route again** |
+| Pick another wire on a shared path | Click the same spot again |
+| Straighten the whole drawing | **Tidy up**. Ctrl+Z takes it back |
+| Colour a part or a wire | Right-click it, **Colour**, or use Colour in the settings |
+| Choose how wires are coloured, or show fewer | **Wires**, at the top |
+| Read or write a long note | The ⤢ button above the box opens it in a large window |
 | Select several | Drag a box around them, or hold Shift and click |
 | Delete, undo, redo | Delete, Ctrl+Z, Ctrl+Y |
 | Copy, cut, paste, select all | Ctrl+C, Ctrl+X, Ctrl+V, Ctrl+A |
 | Make a checkpoint | Ctrl+S |
 | Open the column behind a box | Double-click it |
+
+Wires that leave the same part share a path, with a dot where they branch. Blue wires excite and
+red ones inhibit, unless you choose otherwise under **Wires**.
 
 Everything is saved by itself, about a second after each change. If scrolling zooms when it
 should move, or the other way round, choose under **More**, **Scrolling**.

@@ -167,7 +167,9 @@ def bands_of(chip):
     cortex = [name for name in named if name != THALAMUS]
     order = list(USUAL) if cortex else []
     order += [name for name in dict.fromkeys(cortex) if name not in USUAL]
-    if named:
+    if items(chip, "chips"):        # boxes stay next to the thalamus, with loose cells below both
+        order.insert(0, THALAMUS)
+    elif named:
         order.append(THALAMUS)
     out = []
     for name in order:
@@ -253,6 +255,8 @@ def build(state, folder=".", library=None):
             if key not in positions:
                 rows.setdefault(sub or layer, []).append(key)
 
+    # A busy column gets more room between its cells, for the wires.
+    gap = GAP + min(110, round(14 * len(items(chip, "wires")) / max(len(cells), 1)))
     # Bands first, tall enough for the parts that still need a place.
     top = 0.0
     for name, label, layer, sub, first in bands_of(chip):
@@ -264,10 +268,10 @@ def build(state, folder=".", library=None):
                      deep * ROW + 16 if not taken else 0)
         for i, key in enumerate(need):
             # A little further right in each layer, so dendrites do not hide each other.
-            x = (i % across) * GAP + 60 + 26 * len(view.bands)
+            x = (i % across) * gap + 60 + 26 * len(view.bands)
             y = top + 64 + (i // across) * ROW
             while any(abs(x - tx) < 90 and abs(y - ty) < 80 for tx, ty in taken):
-                x += GAP
+                x += gap
             taken.append((x, y))
             view.parts[key] = Part(x=x, y=y, placed=False, **cells[key])
         view.bands.append(Band(name, str(label), top, height, layer, sub, first))

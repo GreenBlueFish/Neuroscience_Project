@@ -12,12 +12,13 @@ from colfile import fields as F
 from colfile.network import merge
 from colfile.sizes import synapse_count
 from PySide6.QtCore import Qt, QTimer, Signal
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QFrame, QGridLayout, QLabel, QLineEdit,
-                               QPlainTextEdit, QPushButton, QScrollArea, QSizePolicy, QToolButton,
-                               QWidget)
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFrame, QHBoxLayout, QLabel,
+                               QLineEdit, QPlainTextEdit, QPushButton, QScrollArea, QSizePolicy, QToolButton,
+                               QVBoxLayout, QWidget)
 
 from . import view as V
 from .document import GONE, Refused, get
+from .theme import PAINTS
 
 UNITS = {
     "C": "pF", "tau_m": "ms", "E_leak": "mV", "threshold": "mV", "reset": "mV", "refractory": "ms",
@@ -39,9 +40,13 @@ START = {       # what a rule starts with when it is chosen
     "depress_facilitate": {"U": 0.5, "tau_recover": 800, "tau_facilitate": 0},
     "stdp": {"a_plus": 0.01, "a_minus": 0.012, "tau_plus": 20, "tau_minus": 20, "w_max": 200},
 }
+KEPT = ("id", "kind", "layer", "from", "to", "share", "use", "on", "at")       # an item is nothing without these
 ONLY_LIF = ("exact", "exponential_euler")
 NOT_BUILT = ("dormand_prince",)
 YOURS = "Your own"
+LONG = {"notes": 5, "label": 1}         # text that can run on, and the lines it shows when empty
+LATER = ("sources", "readouts", "tasks", "ext")
+NEW_ITEM = {"on": "", "at": ""}         # what a new entry of a list starts with, besides its name
 ON_CANVAS = ("populations", "devices", "chips", "wires", "pins", "format")
 
 
@@ -193,6 +198,13 @@ class Entry(QLineEdit):
         self.setProperty("faded", not bind.is_own)
         self.mark(complaint(bind.field, value) if value is not None and bind.field else "")
         self.editingFinished.connect(self.done)
+        self.unit = QLabel(unit, self, objectName="note")
+        self.unit.adjustSize()
+        self.setTextMargins(0, 0, self.unit.width() + 4 if unit else 0, 0)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.unit.move(self.width() - self.unit.width() - 7, (self.height() - self.unit.height()) // 2)
 
     def mark(self, words):
         self.setProperty("bad", bool(words))
@@ -232,20 +244,36 @@ class Choice(QComboBox):
         event.ignore()          # scrolling the panel must not change a setting
 
 
-class Json(QPlainTextEdit):
-    """For fields that hold lists or anything at all: edited as text."""
+class Page(QPlainTextEdit):
+    """A box for text that runs on. It grows with what is in it, and opens large in a window."""
 
-    def __init__(self, bind):
+    def __init__(self, bind, least=1, most=16):
         super().__init__()
-        self.bind = bind
+        self.bind, self.least, self.most = bind, least, most
         self.setObjectName("/".join(map(str, bind.path)))
+        self.setTabChangesFocus(True)
+        self.setProperty("faded", not bind.is_own)
         value = bind.value
-        self.before = "" if value is None else json.dumps(value, ensure_ascii=False, indent=1)
+        self.before = "" if value is None else self.write(value)
         self.setPlainText(self.before)
-        self.setPlaceholderText("mixed" if bind.mixed else "nothing")
-        lines = min(self.before.count("\n") + 1, 8)
-        self.setFixedHeight(self.fontMetrics().lineSpacing() * max(lines, 2) + 12)
+        self.setPlaceholderText("mixed" if bind.mixed else "nothing yet")
         self.setProperty("bad", bool(value is not None and complaint(bind.field, value)))
+        self.document().documentLayout().documentSizeChanged.connect(lambda _: self.fit())
+        self.fit()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.fit()              # a different width breaks the lines in other places
+
+    def fit(self):
+        lines = max(self.least, min(self.most, int(self.document().size().height())))
+        self.setFixedHeight(self.fontMetrics().lineSpacing() * lines + 16)
+
+    def write(self, value):
+        return value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
+
+    def read(self, text):
+        return text
 
     def focusOutEvent(self, event):
         super().focusOutEvent(event)
@@ -254,15 +282,43 @@ class Json(QPlainTextEdit):
     def done(self):
         text = self.toPlainText().strip()
         if text == self.before.strip():
-            return
+            return True
         try:
-            value = json.loads(text) if text else GONE
+            value = self.read(text) if text else GONE
         except ValueError as error:
             self.setProperty("bad", True)
             self.style().unpolish(self), self.style().polish(self)
-            return self.bind.inspector.said.emit(f"This is not valid yet: {error}. The old value is still in use.")
+            self.bind.inspector.said.emit(f"This is not valid yet: {error}. The old value is still in use.")
+            return False
         self.before = text
         self.bind.set(value)
+        return True
+
+    def enlarge(self, title):
+        """The same text in a window of its own, as large as you like."""
+        dialog = QDialog(self.window(), windowTitle=title)
+        dialog.resize(720, 520)
+        big = QPlainTextEdit(self.toPlainText(), objectName="large")
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        buttons.accepted.connect(dialog.accept), buttons.rejected.connect(dialog.reject)
+        box = QVBoxLayout(dialog)
+        box.addWidget(big, 1), box.addWidget(buttons)
+
+        def keep():
+            self.setPlainText(big.toPlainText())
+            self.done()
+        dialog.accepted.connect(keep)
+        return dialog
+
+
+class Json(Page):
+    """For settings that can hold anything at all: edited as text."""
+
+    def write(self, value):
+        return json.dumps(value, ensure_ascii=False, indent=2)
+
+    def read(self, text):
+        return json.loads(text)
 
 
 class Inspector(QScrollArea):
@@ -275,7 +331,7 @@ class Inspector(QScrollArea):
         self.setFrameShape(QFrame.Shape.NoFrame)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.canvas = self.document = None
-        self.open_groups = {"model", "run"}
+        self.open_groups = {"model", "run", "lands", "on"}
         self.later = QTimer(self, singleShot=True, interval=0, timeout=self.rebuild)
         self._known = {}
 
@@ -302,16 +358,12 @@ class Inspector(QScrollArea):
         self._known = {}
         page = QWidget()
         page.setObjectName("page")
-        self.grid = QGridLayout(page)
-        self.grid.setContentsMargins(14, 12, 14, 14)
-        self.grid.setHorizontalSpacing(8)
-        self.grid.setVerticalSpacing(5)
-        self.grid.setColumnStretch(1, 1)
-        self.grid.setColumnMinimumWidth(1, 118)
-        self.row = 0
+        self.rows = QVBoxLayout(page)
+        self.rows.setContentsMargins(14, 12, 12, 14)
+        self.rows.setSpacing(5)
         if self.document:
             self._fill()
-        self.grid.setRowStretch(self.row, 1)
+        self.rows.addStretch(1)
         old = self.takeWidget()
         self.setWidget(page)
         if old:
@@ -323,6 +375,8 @@ class Inspector(QScrollArea):
                 again.setFocus()
                 if isinstance(again, QLineEdit):
                     again.selectAll()
+                elif isinstance(again, QPlainTextEdit):
+                    again.moveCursor(again.textCursor().MoveOperation.End)
 
     def _title(self, name, words=""):
         title = QLabel(name)
@@ -339,35 +393,65 @@ class Inspector(QScrollArea):
         self._wide(note)
         return note
 
-    def _wide(self, widget):
-        self.grid.addWidget(widget, self.row, 0, 1, 5)
-        self.row += 1
+    def _wide(self, widget, indent=0):
+        if indent:
+            row = QHBoxLayout()
+            row.addSpacing(indent * 12)
+            row.addWidget(widget, 1)
+            self.rows.addLayout(row)
+        else:
+            self.rows.addWidget(widget)
 
-    def _line(self, name, widget, bind=None, unit="", indent=0, extra=None):
+    def _reset(self, bind):
+        """The button that goes back to the default, when there is something to take back."""
+        if bind is None or not bind.is_own or bind.path[-1] in KEPT or bind.path == ("name",) \
+                or bind.path[0] == "layers":
+            return None
+        reset = QToolButton(text="\u21ba", toolTip="Go back to the default")
+        reset.setObjectName("reset " + "/".join(map(str, bind.path)))
+        reset.clicked.connect(lambda: bind.set(GONE))
+        return reset
+
+    def _line(self, name, widget, bind=None, indent=0, extra=None):
+        """A name, a box, and up to two small buttons. The box takes all the room there is."""
+        row = QHBoxLayout()
+        row.setSpacing(6)
         label = QLabel(name)
         label.setIndent(indent * 12)
+        label.setFixedWidth(104)
+        label.setWordWrap(True)
         if bind is not None:
             label.setProperty("faded", not bind.is_own)
         widget.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-        widget.setMinimumWidth(40)
-        self.grid.addWidget(label, self.row, 0, Qt.AlignmentFlag.AlignTop if isinstance(widget, Json)
-                            else Qt.AlignmentFlag.AlignVCenter)
-        self.grid.addWidget(widget, self.row, 1)
-        if unit:
-            mark = QLabel(unit)
-            mark.setObjectName("note")
-            self.grid.addWidget(mark, self.row, 2)
-        tools = [extra] if extra else []
-        if bind is not None and bind.is_own and not isinstance(extra, QLabel) and \
-                bind.path[-1] not in ("id", "kind", "layer", "from", "to", "share", "use", "layers") and bind.path != ("name",):
-            reset = QToolButton(text="\u21ba", toolTip="Go back to the default")
-            reset.setAutoRaise(True)
-            reset.setObjectName("reset " + "/".join(map(str, bind.path)))
-            reset.clicked.connect(lambda: bind.set(GONE))
-            tools.append(reset)
-        for i, tool in enumerate(tools):
-            self.grid.addWidget(tool, self.row, 3 + i)
-        self.row += 1
+        widget.setMinimumWidth(60)
+        row.addWidget(label), row.addWidget(widget, 1)
+        tools = [t for t in (extra, None if isinstance(extra, QLabel) else self._reset(bind)) if t]
+        for tool in tools:
+            if isinstance(tool, QToolButton):
+                tool.setAutoRaise(True)
+                tool.setFixedWidth(22)
+            row.addWidget(tool)
+        row.addSpacing(28 * (2 - len(tools)) if len(tools) < 2 else 0)
+        self.rows.addLayout(row)
+
+    def _long(self, name, box, bind, indent=0):
+        """A name with a box under it, as wide as the panel, that opens in a window."""
+        row = QHBoxLayout()
+        label = QLabel(name)
+        label.setIndent(indent * 12)
+        label.setProperty("faded", not bind.is_own)
+        large = QToolButton(text="\u2922", toolTip="Open in a larger window")
+        large.setObjectName("large " + "/".join(map(str, bind.path)))
+        large.setAutoRaise(True)
+        large.clicked.connect(lambda: box.enlarge(name).open())
+        row.addWidget(label, 1)
+        for tool in (large, self._reset(bind)):
+            if tool:
+                tool.setAutoRaise(True)
+                tool.setFixedWidth(22)
+                row.addWidget(tool)
+        self.rows.addLayout(row)
+        self._wide(box, indent)
 
     def _fill(self):
         view, keys = self.document.view, sorted(self.canvas.selection)
@@ -403,6 +487,7 @@ class Inspector(QScrollArea):
             self._fields(bases, table, skip=("id", "sub", *(() if "@" in first.key else ("cells", "share"))))
             if len(keys) == 1:
                 self._shares(first)
+            self._color(keys)
         elif first.group == "device":
             kinds = {view.parts[k].kind for k in keys}
             if len(keys) == 1:
@@ -410,6 +495,7 @@ class Inspector(QScrollArea):
                 self._name(first.id)
             if len(kinds) == 1 and first.kind in F.DEVICE.kinds:
                 self._fields(bases, F.DEVICE.kinds[first.kind], skip=("id", "kind"))
+            self._color(keys)
         elif first.group == "chip":
             if len(keys) == 1:
                 self._title(first.id, f"A copy of {first.detail}")
@@ -422,6 +508,7 @@ class Inspector(QScrollArea):
                 self._wide(button)
             self._note("Differences between copies are kept as they are. Editing them comes in stage 5.")
             self._fields(bases, F.CHIP_REF, only=("array", "overrides"))
+            self._color(keys)
         else:
             if len(keys) == 1:
                 self._title(first.label, "An input of this column" if first.kind == "in" else "An output of this column")
@@ -458,6 +545,7 @@ class Inspector(QScrollArea):
                 skip |= {"p"} if not rules & {"random", "random_multi"} else set()
             shown = {name for b in bases for name in (get(d.state, b) or {})}
             self._fields(bases, F.WIRE, skip=skip - (shown - {"id"}))
+            self._color(keys)
             if len(keys) == 1 and self.canvas.can_divide(keys[0]):
                 self._button("Divide wire", lambda: self.canvas.divide(keys[0]))
         elif first.kind == "land":
@@ -485,7 +573,23 @@ class Inspector(QScrollArea):
         d = self.document
         self._title(d.name, "The whole column. Select a part or a wire to see its settings.")
         base = ("chip",)
-        self._fields([base], F.CHIP, skip=ON_CANVAS)
+        self._fields([base], F.CHIP, skip=(*ON_CANVAS, *LATER))
+        used = any(k in d.chip for k in LATER)
+        if self._fold("later", "For later stages", not used):
+            self._fields([base], F.CHIP, only=LATER)
+
+    def _color(self, keys):
+        """The colour of parts or wires on the canvas. It says nothing about the network."""
+        d, view = self.document, self.document.view
+        names = {(view.parts.get(k) or view.lines[k]).id for k in keys}
+        now = {d.state["colors"].get(n) for n in names}
+        value = "mixed" if len(now) > 1 else (now.pop() or "none").capitalize()
+        box = QComboBox(objectName="color")
+        box.addItems([*(["mixed"] if value == "mixed" else []), "None", *(n.capitalize() for n in PAINTS)])
+        box.setCurrentText(value)
+        box.activated.connect(lambda _: box.currentText() == "mixed" or d.paint(
+            keys, None if box.currentText() == "None" else box.currentText().lower()))
+        self._line("Colour", box)
 
     # -- one item's own rows -------------------------------------------------------------
 
@@ -620,9 +724,17 @@ class Inspector(QScrollArea):
             return self._either(bind, field, name, label, indent)
         if isinstance(field, F.Object):
             return self._group(bind, field, label, indent)
+        if name in LONG:
+            return self._long(label, Page(bind, LONG[name]), bind, indent)
         if isinstance(field, F.Text):
             return self._line(label, Entry(bind), bind, indent=indent)
-        self._line(label, Json(bind), bind, indent=indent)
+        if isinstance(field, F.List) and isinstance(_inside(field.item), F.Object):
+            return self._list(bind, _inside(field.item), name, label, indent)
+        if isinstance(field, F.List) and isinstance(field.item, F.Text):
+            return self._line(label, Words(bind), bind, indent=indent)
+        if isinstance(field, F.Map) and isinstance(field.item, F.Text):
+            return self._notes_by_name(bind, field, label, indent)
+        self._long(label, Json(bind), bind, indent)
 
     def _unit(self, bind, name):
         if name == "length" and bind.path[0] in ("length", "run"):
@@ -634,7 +746,7 @@ class Inspector(QScrollArea):
     def _number(self, bind, field, name, label, indent):
         values, unit = bind.shown(), self._unit(bind, name)
         if not field.spread:
-            return self._line(label, Entry(bind, True), bind, unit, indent)
+            return self._line(label, Entry(bind, True, unit), bind, indent)
         spread = all(F.is_spread(v) for v in values)
         toggle = QToolButton(text="\u00b1", checkable=True, checked=spread,
                              toolTip="One number, or a mean with a variance")
@@ -649,10 +761,10 @@ class Inspector(QScrollArea):
                 bind.set(V.number(get(values[0], ("mean",)), 0))
         toggle.clicked.connect(change)
         if not spread:
-            return self._line(label, Entry(bind, True), bind, unit, indent, toggle)
+            return self._line(label, Entry(bind, True, unit), bind, indent, toggle)
         title = QLabel("gaussian")
         title.setObjectName("note")
-        self._line(label, title, bind, "", indent, toggle)
+        self._line(label, title, bind, indent, toggle)
 
         def edit(key):
             """A change inside a spread writes the whole spread, so a default is copied first."""
@@ -671,12 +783,12 @@ class Inspector(QScrollArea):
             if key == "variance":
                 variance = get(values[0], ("variance",))
                 words = "" if bind.mixed or V.number(variance, -1) < 0 else f"sd {math.sqrt(variance):.4g}"
-            self._line(key.capitalize(), Entry(inner, True), inner, words, indent + 1, extra=QLabel())
+            self._line(key.capitalize(), Entry(inner, True, words), inner, indent + 1, extra=QLabel())
         for key, words in (("min", "Lowest"), ("max", "Highest"), ("source", "Source")):
             inner = edit(key)
-            box = Entry(inner, key != "source")
+            box = Entry(inner, key != "source", unit if key != "source" else "")
             box.setPlaceholderText("none")
-            self._line(words, box, inner, unit if key != "source" else "", indent + 1, extra=QLabel())
+            self._line(words, box, inner, indent + 1, extra=QLabel())
         if any(isinstance(get(v, ("data",)), dict) for v in values):
             def back():
                 with self.document.step("Reset to data"):
@@ -775,27 +887,139 @@ class Inspector(QScrollArea):
             if now == "a number":
                 self._field(bind, other, "", indent + 1)
 
-    def _group(self, bind, field, label, indent):
-        """Settings inside a setting, folded away until they are wanted."""
-        name = "/".join(map(str, bind.path))
-        if field is F.SPREAD:
-            return self._line(label, Json(bind), bind, indent=indent)
+    def _fold(self, name, label, faded, indent=0, tool=None):
+        """A heading that folds what is under it away. Returns whether it is open."""
         opened = name in self.open_groups
         head = QToolButton(text=label, checkable=True, checked=opened)
         head.setObjectName("group " + name)
         head.setArrowType(Qt.ArrowType.DownArrow if opened else Qt.ArrowType.RightArrow)
         head.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
         head.setAutoRaise(True)
-        head.setProperty("faded", not bind.is_own)
+        head.setProperty("faded", faded)
 
         def fold(on):
             (self.open_groups.add if on else self.open_groups.discard)(name)
             self.refresh()
         head.clicked.connect(fold)
-        self._wide(head)
-        if opened:
+        row = QHBoxLayout()
+        row.addSpacing(indent * 12)
+        row.addWidget(head)
+        row.addStretch(1)
+        if tool:
+            row.addWidget(tool)
+        self.rows.addLayout(row)
+        return opened
+
+    def _group(self, bind, field, label, indent):
+        """Settings inside a setting, folded away until they are wanted."""
+        if field is F.SPREAD:
+            return self._long(label, Json(bind), bind, indent)
+        if self._fold("/".join(map(str, bind.path)), label, not bind.is_own, indent):
             for key, kind in field.fields.items():
                 self._field(bind.below(key, kind), kind, key, indent + 1)
+
+    def _list(self, bind, item, name, label, indent):
+        """A list as a form: one entry under another, each with its own settings."""
+        path = "/".join(map(str, bind.path))
+        values = bind.value if isinstance(bind.value, list) else []
+        if not self._fold(path, f"{label}  ({len(values)})" if values else label, not bind.is_own, indent):
+            return
+        if bind.mixed:
+            return self._note("These differ between what you selected.")
+        if name == "layers":
+            self._note("Only layers with a name or a split of their own are listed.")
+        for i, value in enumerate(values):
+            value = value if isinstance(value, dict) else {}
+            entry = bind.below(i, item)
+            title = _title_of(value)
+            gone = QToolButton(text="\u00d7", toolTip="Remove", objectName=f"remove {path}/{i}")
+            gone.setAutoRaise(True)
+            gone.clicked.connect(lambda _=False, b=entry: b.set(GONE))
+            if self._fold(f"{path}/{i}", title, False, indent + 1, gone):
+                for key, kind in item.fields.items():
+                    if name in ("layers", "sublayers") and key == "id":
+                        self._layer_name(value.get("id"), indent + 2, f"{path}/{i}/id")
+                    else:
+                        self._field(entry.below(key, kind), kind, key, indent + 2)
+
+        def add():
+            new = {}
+            if "id" in item.fields:
+                taken = {v.get("id") for v in values if isinstance(v, dict)}
+                stem = {"layers": "layer", "sublayers": "part"}.get(name, "item")
+                new["id"] = next(f"{stem}{n}" for n in range(1, len(values) + 2) if f"{stem}{n}" not in taken)
+            new |= {k: v for k, v in NEW_ITEM.items() if k in item.fields}
+            new |= {"share": 1} if "share" in item.need else {}
+            new |= {"set": {}} if "set" in item.fields else {}
+            self.open_groups.add(f"{path}/{len(values)}")
+            bind.set([*values, new])
+        button = QPushButton(f"Add {'an' if name[:1] in 'aeiou' else 'a'} {name.removesuffix('s').replace('_', ' ')}"
+                             if name in ("layers", "sublayers", "overrides") else "Add one")
+        button.setObjectName(f"add {path}")
+        button.clicked.connect(add)
+        self._wide(button, indent + 1)
+
+    def _layer_name(self, name, indent, path):
+        """The name of a layer, which everything in it follows."""
+        box = QLineEdit(str(name))
+        box.setObjectName(path)
+
+        def done():
+            new = box.text().strip()
+            if new and new != name:
+                try:
+                    self.document.rename_layer(name, new)
+                except Refused as error:
+                    box.setProperty("bad", True)
+                    box.style().unpolish(box), box.style().polish(box)
+                    self.said.emit(str(error))
+        box.editingFinished.connect(done)
+        self._line("Name", box, indent=indent)
+
+    def _notes_by_name(self, bind, field, label, indent):
+        """Texts that each have a name, such as references."""
+        path = "/".join(map(str, bind.path))
+        values = bind.value if isinstance(bind.value, dict) else {}
+        if not self._fold(path, f"{label}  ({len(values)})" if values else label, not bind.is_own, indent):
+            return
+        for key in values:
+            entry = bind.below(key, field.item)
+            self._long(key, Page(entry), entry, indent + 1)
+        new = QLineEdit(placeholderText="name of a new one")
+        new.setObjectName(f"add {path}")
+        new.editingFinished.connect(lambda: new.text().strip() and new.text().strip() not in values
+                                    and bind.below(new.text().strip(), field.item).set("write it here"))
+        self._line("", new, indent=indent + 1)
+
+
+class Words(Entry):
+    """A list of names in one box, with commas between them."""
+
+    def __init__(self, bind):
+        super().__init__(bind)
+        value = bind.value
+        self.before = ", ".join(map(str, value)) if isinstance(value, list) else ""
+        self.setText(self.before)
+
+    def done(self):
+        text = self.text().strip()
+        if text != self.before:
+            self.before = text
+            self.bind.set([w.strip() for w in text.split(",") if w.strip()])
+
+
+def _inside(field):
+    return field.inner if isinstance(field, F.Partial) else field
+
+
+def _title_of(value):
+    """What to call one entry of a list, such as L2/3, or L2 to L4."""
+    if "from" in value or "to" in value:
+        return f"{value.get('from', 'any')} to {value.get('to', 'any')}"
+    title = str(value.get("label") or value.get("id") or value.get("on") or value.get("at") or "new")
+    inside = [str(s.get("label") or s.get("id")) for s in value.get("sublayers", []) if isinstance(s, dict)] \
+        if isinstance(value.get("sublayers"), list) else []
+    return title + (f"   splits into {' and '.join(inside)}" if inside else "")
 
 
 def style(theme):
@@ -809,7 +1033,7 @@ def style(theme):
     QLabel[faded="true"], QToolButton[faded="true"] {{ color: {t.faded}; }}
     QLineEdit, QPlainTextEdit {{ background: {t.canvas}; color: {t.ink}; border: 1px solid {t.rule};
         border-radius: 4px; padding: 2px 5px; min-height: 18px; selection-background-color: {t.accent}; }}
-    QLineEdit[faded="true"], QComboBox[faded="true"] {{ color: {t.faded}; }}
+    QLineEdit[faded="true"], QPlainTextEdit[faded="true"], QComboBox[faded="true"] {{ color: {t.faded}; }}
     QLineEdit:focus, QPlainTextEdit:focus {{ border-color: {t.accent}; }}
     QLineEdit[bad="true"], QPlainTextEdit[bad="true"] {{ border: 1px solid {t.bad}; color: {t.bad}; }}
     """

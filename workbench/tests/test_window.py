@@ -12,7 +12,7 @@ from colfile import fields as F
 from PySide6.QtCore import QMimeData, QPoint, QPointF, Qt
 from PySide6.QtGui import QDragEnterEvent, QDropEvent, QMouseEvent, QWheelEvent
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QComboBox, QLineEdit, QPlainTextEdit, QToolButton
+from PySide6.QtWidgets import QApplication, QComboBox, QLineEdit, QPlainTextEdit, QPushButton, QToolButton
 from workbench import checkpoints
 from workbench import view as V
 from workbench.canvas import PART_DATA, Canvas, HandWire
@@ -245,7 +245,7 @@ def test_clicking_draws_by_hand(window, hand, two):
     [bends] = window.document.state["bends"].values()
     assert bends[:3] == [[90, pytest.approx(y, abs=12)], [90, y - 60], [240, y - 60]]
     points = window.canvas.lines_of["w1"].points
-    assert straight(points) and points[1:-1] == [tuple(p) for p in bends]
+    assert straight(points) and points[1:4] == [tuple(p) for p in bends]
     hand.click(hand.dot(b))
     hand.click((160, y + 90), SHIFT), hand.click((230, y + 130), SHIFT)
     hand.key(Qt.Key.Key_Escape)
@@ -300,11 +300,12 @@ def test_changing_a_path(window, hand, two):
         bend = window.canvas.lines_of["w1"].points[j]
         hand.drag(bend, (bend[0] + 9, bend[1] - 9))
         assert straight(window.canvas.lines_of["w1"].points), j
-    window.document.bend("w1", [[80, 400], [80, 250]])
+    ya, yc = window.canvas.part(a).y, window.canvas.part(c).y
+    window.document.bend("w1", [[80, ya], [80, yc]])
     hand.double((80, 325))
     assert len(window.document.state["bends"]["w1"]) == 3
     hand.double((80, 325))
-    assert window.document.state["bends"]["w1"] == [[80, 400], [80, 250]]
+    assert window.document.state["bends"]["w1"] == [[80, ya], [80, yc]]
 
 
 def test_a_path_shaped_by_hand_is_never_rerouted(window, hand, two):
@@ -330,6 +331,61 @@ def test_a_path_shaped_by_hand_is_never_rerouted(window, hand, two):
     settle(window)
     window.inspector._route_again(["w1"])
     assert window.document.state["bends"] == {}
+
+
+@pytest.mark.parametrize("name", ["pair", "pd14", "two-areas"])
+@pytest.mark.parametrize("busy", [False, True])
+def test_every_wire_is_level_or_upright(window, folder, name, busy):
+    """In the examples, and after their parts have been thrown about."""
+    window.open(folder / f"{name}.col.json")
+    rnd, c = random.Random(4), window.canvas
+    for i in range(12 if busy else 1):
+        if busy:
+            key = rnd.choice(list(c.drawn))
+            part = c.part(key)
+            window.document.move({key: (part.x + rnd.uniform(-200, 300), part.y + rnd.uniform(-40, 40))})
+        settle(window)
+        for key, line in c.lines_of.items():
+            assert straight(line.points), key
+    c.finish_routes()
+
+
+def test_a_wire_drawn_by_hand_does_not_go_behind_a_box(window, hand, folder):
+    """From below a column to a pin on its left, the last piece goes around the box."""
+    window.open(folder / "two-areas.col.json")
+    settle(window)
+    c = window.canvas
+    relay, box_ = c.part("relay_first"), c.part("area1")
+    hand.click(hand.dot("relay_first"))
+    hand.click((relay.x + 60, relay.y)), hand.click((relay.x + 60, box_.y + 110)), hand.click((box_.x, box_.y + 110))
+    x, y, _ = V.pin_spot(box_, "lateral_in")
+    hand.click((x + 4, y))
+    [key] = window.document.state["bends"]
+    points = c.lines_of[key].points
+    assert straight(points) and window.document.find(key)[2]["to"] == "area1/lateral_in"
+    assert not any(crosses(p, q, box_.rect, 5) for p, q in zip(points, points[1:]))
+    hand.drag((relay.x, relay.y), (relay.x - 90, relay.y + 30))
+    assert straight(c.lines_of[key].points)
+
+
+def test_wires_from_one_part_share_a_path(window, folder):
+    window.open(folder / "pd14.col.json")
+    settle(window)
+    c = window.canvas
+    lengths = {}
+    for item in c.lines_of.values():
+        for p, q in zip(item.raw, item.raw[1:]):
+            lengths.setdefault((item.line.a, item.line.a_pin), []).append((p, q))
+    assert sum(len(i.joints) for i in c.lines_of.values()) > 10
+    family = [i for i in c.lines_of.values() if i.line.a == "L4.exc" and i.line.kind == "wire"]
+    assert len({i.raw[0] for i in family}) < len(family)
+    spot = next(((p[0] + q[0]) / 2, (p[1] + q[1]) / 2) for i in family for p, q in [i.points[:2]]
+                if len(c.lines_here(QPointF((p[0] + q[0]) / 2, (p[1] + q[1]) / 2))) > 2)
+    hand, seen = Hand(window), set()
+    for _ in c.lines_here(QPointF(*spot)):
+        hand.click(spot)
+        seen |= c.selection
+    assert seen == set(c.lines_here(QPointF(*spot)))            # each click picks the next one
 
 
 def test_only_wires_in_the_way_move(window, hand, two):
@@ -497,7 +553,7 @@ def test_every_field_has_a_box(window, folder, kind):
     shown |= {w.objectName() for w in window.inspector.widget().findChildren(QComboBox)}
     shown |= {w.objectName() for w in window.inspector.widget().findChildren(QPlainTextEdit)}
     shown |= {w.objectName() for w in window.inspector.widget().children()}
-    shown |= {n.removeprefix("spread ") for n in
+    shown |= {n.removeprefix("spread ").removeprefix("group ") for n in
               (w.objectName() for w in window.inspector.widget().findChildren(QToolButton))}
     for path, _ in every_field(table):
         if path[0] not in elsewhere:
@@ -653,6 +709,100 @@ def test_every_example_and_selection_opens_in_the_panel(window, folder):
         assert path.read_bytes() == before
 
 
+def test_long_text_has_room(window, folder):
+    """Notes and labels wrap, grow, and open in a large window."""
+    window.open(folder / "pd14.col.json")
+    settle(window)
+    notes = box(window, "notes", QPlainTextEdit)
+    low = notes.height()
+    assert low > 70 and notes.width() > 250 and notes.verticalScrollBar().maximum() == 0
+    notes.setFocus()
+    notes.setPlainText("one line\n" * 11)
+    QApplication.processEvents()
+    assert notes.height() > low and notes.verticalScrollBar().maximum() <= 1
+    window.canvas.setFocus()
+    settle(window)
+    assert window.document.chip["notes"].count("one line") == 11
+    dialog = box(window, "notes", QPlainTextEdit).enlarge("Notes")
+    large = dialog.findChild(QPlainTextEdit, "large")
+    assert large.toPlainText().count("one line") == 11 and dialog.width() >= 700
+    large.setPlainText("short")
+    dialog.accept()
+    assert window.document.chip["notes"] == "short"
+
+
+def test_layers_as_a_form(window, folder):
+    window.open(folder / "pd14.col.json")
+    window.inspector.open_groups |= {"layers", "layers/0", "layers/0/sublayers", "layers/0/sublayers/1"}
+    window.inspector.rebuild()
+    heads = [w.text() for w in window.inspector.widget().findChildren(QToolButton)]
+    assert "L2/3   splits into L2 and L3" in heads and not window.inspector.widget().findChild(QPlainTextEdit, "layers")
+    enter(window, "layers/0/sublayers/1/share", "5")
+    assert window.document.chip["layers"][0]["sublayers"][1]["share"] == 5
+    enter(window, "layers/0/sublayers/1/id", "deep")
+    assert window.document.chip["layers"][0]["sublayers"][1]["id"] == "deep"
+    pick(window, "layers/0/mode", "apart")
+    assert window.document.view.band("deep") and window.document.check()[0] == []
+    button = window.inspector.widget().findChild(QPushButton, "add layers")
+    button.click()
+    settle(window)
+    assert window.document.chip["layers"][-1] == {"id": "layer1"} and window.document.view.band("layer1")
+    tap(window, "remove layers/1")
+    assert len(window.document.chip["layers"]) == 1 and window.document.check()[0] == []
+
+
+def test_colours(window, folder):
+    window.open(folder / "pd14.col.json")
+    settle(window)
+    c, theme = window.canvas, window.theme
+    line = next(i.line for i in c.lines_of.values() if i.line.a == "L4.exc" and i.line.kind == "wire")
+    minus = next(i.line for i in c.lines_of.values() if i.line.a == "L4.inh")
+    assert c.color_of(line) == theme.color("excite") and c.color_of(minus) == theme.color("inhibit")
+    window._set_colors("plain")
+    assert c.color_of(line) == c.color_of(minus) == theme.color("wire")
+    window._set_colors("part")
+    assert c.color_of(line) == c.tints["L4.exc"] != c.color_of(minus)
+    window._set_colors("layer")
+    assert c.color_of(line) == c.color_of(minus) != c.tints["L5.exc"]
+    c.choose("L4.exc")
+    pick(window, "color", "Pink")
+    assert window.document.state["colors"] == {"L4.exc": "pink"} and c.color_of(line) == c.tints["L4.exc"]
+    c.choose(None), c.choose(line.key)
+    pick(window, "color", "Green")
+    assert c.color_of(line) != c.tints["L4.exc"]
+    chip = window.document.chip
+    window.save_all()
+    assert read_canvas(window.document.path)["colors"] == {"L4.exc": "pink", line.id: "green"}
+    assert read(window.document.path) == chip
+    window.switch_theme(), c.grab()
+
+
+def test_only_the_wires_of_what_is_selected(window, hand, folder):
+    window.open(folder / "pd14.col.json")
+    settle(window)
+    c = window.canvas
+    item = c.lines_of[next(k for k, v in window.document.view.lines.items() if v.a == "background.L6.inh")]
+    (a, b), p = item.points[:2], c.part("L4.exc")
+    spot = QPointF((a[0] + b[0]) / 2, (a[1] + b[1]) / 2)
+    assert c.line_at(spot)
+    window.only.trigger()
+    assert c.line_at(spot) is None
+    before = c.grab().toImage()
+    c.choose("L4.exc")
+    assert c.grab().toImage() != before and p
+
+
+def test_tidy_up_button(window, hand, folder):
+    window.open(folder / "two-areas.col.json")
+    settle(window)
+    before = {k: (p.x, p.y) for k, p in window.document.view.parts.items()}
+    window.document.move({"trn": (900, 700), "relay_first": (-300, 300)})
+    window.actions_of["Tidy up"].trigger()
+    assert {k: (p.x, p.y) for k, p in window.document.view.parts.items()} == before
+    window.document.undo()
+    assert window.document.view.parts["trn"].x == 900
+
+
 # -- layers, boxes, tabs ---------------------------------------------------------------------------
 
 def test_the_split_button(window, hand, folder):
@@ -746,10 +896,20 @@ def test_pins_inside_a_column(window, hand, two):
 
 
 def test_a_cell_dropped_into_a_file_of_boxes(window, hand, folder):
+    """Nothing else moves, and deleting it puts everything back as it was."""
     window.open(folder / "two-areas.col.json")
     settle(window)
-    key = hand.drop("pv", (0, next(b for b in window.document.bands_for("pv") if b.id == "L5").top + 50))
-    assert key == "L5.pv" and len(window.document.view.bands) == 6
+    c = window.canvas
+    parts, paths = dict(c.drawn), {k: i.points for k, i in c.lines_of.items()}
+    key = hand.drop("sst", (0, next(b for b in window.document.bands_for("sst") if b.id == "L4").top + 50))
+    settle(window)
+    assert key == "L4.sst" and len(window.document.view.bands) == 6
+    same = lambda: all((c.drawn[k].x, c.drawn[k].y) == (p.x, p.y) for k, p in parts.items()) and \
+        all(c.lines_of[k].points == v for k, v in paths.items())
+    assert same()
+    hand.key(Qt.Key.Key_Delete)
+    settle(window)
+    assert same() and len(window.document.view.bands) == 1
 
 
 # -- saving, checkpoints and the look ----------------------------------------------------------------

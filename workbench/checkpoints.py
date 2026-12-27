@@ -12,6 +12,8 @@ from pathlib import Path
 from colfile import save, save_canvas
 from colfile.io import _write
 
+from .document import DRAWING
+
 
 @dataclass
 class Checkpoint:
@@ -60,7 +62,7 @@ def every(document):
 def look(point):
     """What the column was at a checkpoint."""
     data = json.loads(point.path.read_text("utf-8"))
-    return {key: data.get(key, {}) for key in ("chip", "positions", "bends", "heights")}
+    return {key: data.get(key, {}) for key in ("chip", *DRAWING)}
 
 
 def go_back(document, point):

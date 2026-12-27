@@ -4,7 +4,7 @@ import math
 
 from colfile import fields as F
 from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QFont, QPainterPath, QPen, QPolygonF
+from PySide6.QtGui import QColor, QFont, QPainterPath, QPen, QPolygonF
 
 from .view import BODY, CHIP_HEAD, CHIP_WIDTH, PIN_ROW, STEM, TAG_HEIGHT, TAG_WIDTH, chip_height, pin_spot
 
@@ -59,14 +59,16 @@ def edge(kind, side, dy):
     return B - 1
 
 
-def draw(painter, part, theme, scale, selected=False, wired=()):
+def draw(painter, part, theme, scale, selected=False, wired=(), tint=None):
     """Draw a part around its own middle. `wired` holds the chip pins that have a wire."""
     if part.group == "chip":
-        return _chip(painter, part, theme, scale, selected, wired)
+        return _chip(painter, part, theme, scale, selected, wired, tint)
     if part.group == "pin":
-        return _tag(painter, part, theme, scale, selected)
+        return _tag(painter, part, theme, scale, selected, tint)
     name = "device" if part.group == "device" else "inhibit" if part.kind in F.INHIBITS else "excite"
-    color = theme.color("accent") if selected else theme.color(name)
+    color = theme.color("accent") if selected else tint or theme.color(name)
+    fill = QColor(color)
+    fill.setAlpha(60 if selected else 34)
     pen = QPen(color, max(2.2 if selected else 1.5, 1 / scale))
     pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
     painter.setPen(pen)
@@ -74,7 +76,7 @@ def draw(painter, part, theme, scale, selected=False, wired=()):
         painter.drawLine(QPointF(0, -B), QPointF(0, -B - STEM))
     painter.setBrush(theme.color("canvas"))
     painter.drawPath(body(part.kind))
-    painter.setBrush(theme.color("accent" if selected else name, 60 if selected else 34))
+    painter.setBrush(fill)
     painter.drawPath(body(part.kind))
     if scale > 0.3:
         _marks(painter, part.kind, color, theme)
@@ -117,10 +119,10 @@ def _text(painter, color, x, y, text, align, bold=False, size=FONT, width=400):
     painter.drawText(QRectF(left, y, width, size + 6), int(align | Qt.AlignmentFlag.AlignTop), text)
 
 
-def _chip(painter, part, theme, scale, selected, wired):
+def _chip(painter, part, theme, scale, selected, wired, tint):
     w, h = CHIP_WIDTH, chip_height(part)
     box = QRectF(-w / 2, -h / 2, w, h)
-    color = theme.color("accent" if selected else "bad" if part.missing else "wire")
+    color = tint if tint and not selected else theme.color("accent" if selected else "bad" if part.missing else "wire")
     painter.setPen(QPen(color, max(2.2 if selected else 1.4, 1 / scale)))
     painter.setBrush(theme.color("panel"))
     painter.drawRoundedRect(box, 9, 9)
@@ -129,8 +131,11 @@ def _chip(painter, part, theme, scale, selected, wired):
         painter.drawRoundedRect(box, 9, 9)
     readable = scale * FONT > 5.5
     left, right = Qt.AlignmentFlag.AlignLeft, Qt.AlignmentFlag.AlignRight
-    if scale * 14 > 5.5:
-        _text(painter, theme.color("ink"), -w / 2 + 12, -h / 2 + 10, part.label, left, True, 13, w - 24)
+    # The name grows as you zoom out, as far as the box allows, so it stays readable from far away.
+    size = round(max(13, min(11 / scale, h * 0.5, 1.5 * w / max(len(part.label), 1))))
+    if size * scale > 4:
+        _text(painter, theme.color("ink"), -w / 2 + 12, -h / 2 + (10 if size < 20 else 14), part.label, left, True,
+              size, w - 16)
     if readable:
         _text(painter, theme.color("faded"), w / 2 - 12, -h / 2 + 12, part.detail, right, width=w / 2)
         painter.setPen(QPen(theme.color("rule"), 1))
@@ -150,10 +155,10 @@ def _chip(painter, part, theme, scale, selected, wired):
                   right if side > 0 else left, width=w / 2 - 10)
 
 
-def _tag(painter, part, theme, scale, selected):
+def _tag(painter, part, theme, scale, selected, tint):
     w, h, tip = TAG_WIDTH / 2, TAG_HEIGHT / 2, 9
     points = [(-w, -h), (w - tip, -h), (w, 0), (w - tip, h), (-w, h)]
-    painter.setPen(QPen(theme.color("accent" if selected else "wire"), max(2 if selected else 1.3, 1 / scale)))
+    painter.setPen(QPen(tint if tint and not selected else theme.color("accent" if selected else "wire"), max(2 if selected else 1.3, 1 / scale)))
     painter.setBrush(theme.color("panel"))
     painter.drawPolygon(QPolygonF([QPointF(*p) for p in points]))
     if scale * FONT > 5.5:

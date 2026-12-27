@@ -60,25 +60,27 @@ def read_canvas(chip_path):
     """Everything about how a chip is drawn. No file means an empty drawing.
 
     `positions` is {id: [x, y]}, `bends` is {wire: [[x, y], ...]} for wires shaped
-    by hand, and `heights` is {layer: height} for layers taller than usual.
+    by hand, `heights` is {layer: height} for layers taller than usual, and `colors` is
+    {item: colour name} for parts and wires given a colour.
     """
     path = layout_path(chip_path)
     data = load(path) if path.exists() else {}
-    canvas = {key: data.get(key, {}) for key in ("positions", "bends", "heights")}
+    canvas = {key: data.get(key, {}) for key in ("positions", "bends", "heights", "colors")}
     number = lambda v: type(v) in (int, float)
     point = lambda v: isinstance(v, list) and len(v) == 2 and all(map(number, v))
     line = lambda v: isinstance(v, list) and all(map(point, v))
     for key, fits, words in (("positions", point, "Each position must be [x, y]."),
                              ("bends", line, "Each wire needs a list of [x, y] points."),
-                             ("heights", number, "Each height must be a number.")):
+                             ("heights", number, "Each height must be a number."),
+                             ("colors", lambda v: isinstance(v, str), "Each colour must be a name.")):
         if not isinstance(canvas[key], dict) or not all(map(fits, canvas[key].values())):
             raise ChipError([Problem("E05", str(path), key, words)])
     return canvas
 
 
 def save_canvas(canvas, chip_path):
-    """Write what `read_canvas` gives. Empty bends and heights are left out."""
-    extra = {key: canvas[key] for key in ("bends", "heights") if canvas.get(key)}
+    """Write what `read_canvas` gives. Empty bends, heights and colours are left out."""
+    extra = {key: canvas[key] for key in ("bends", "heights", "colors") if canvas.get(key)}
     _write({"format": FORMAT, "positions": canvas.get("positions", {})} | extra, layout_path(chip_path))
 
 

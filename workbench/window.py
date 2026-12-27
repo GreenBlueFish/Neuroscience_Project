@@ -110,7 +110,7 @@ class Window(QMainWindow):
         self.parts = PartsList()
         self.parts.itemDoubleClicked.connect(self._add_in_middle)
         self.inspector = Inspector()
-        self.inspector.setMinimumWidth(300)
+        self.inspector.setMinimumWidth(280)
         self.inspector.said.connect(self.say)
         self.inspector.open_column.connect(self.open_box)
         self.problems = QListWidget(objectName="problems")
@@ -130,7 +130,7 @@ class Window(QMainWindow):
         for widget in (self.parts, self.middle, self.inspector):
             across.addWidget(widget)
         across.setStretchFactor(1, 1)
-        across.setSizes([158, 806, 316])
+        across.setSizes([158, 772, 350])
         down = QSplitter(Qt.Orientation.Vertical)
         down.addWidget(across), down.addWidget(below)
         down.setStretchFactor(0, 1)
@@ -216,6 +216,20 @@ class Window(QMainWindow):
         add("Redo", lambda: self.document and self.document.redo(), ("Ctrl+Y", "Ctrl+Shift+Z"))
         bar.addSeparator()
         add("Fit to window", lambda: self.canvas and self.canvas.fit())
+        add("Tidy up", self._tidy).setToolTip("Lay everything out again. Undo brings your own layout back")
+        wires = QMenu(self)
+        self.color_acts = {}
+        for value, words in (("effect", "Colour by what they do"), ("layer", "Colour by layer"),
+                             ("part", "Colour by the part they come from"), ("plain", "No colours")):
+            act = wires.addAction(words, lambda v=value: self._set_colors(v))
+            act.setCheckable(True)
+            self.color_acts[value] = act
+        wires.addSeparator()
+        self.only = wires.addAction("Show only wires of what is selected", lambda: self._set_only(self.only.isChecked()))
+        self.only.setCheckable(True)
+        self.wires = QToolButton(text="Wires", popupMode=QToolButton.ToolButtonPopupMode.InstantPopup)
+        self.wires.setMenu(wires)
+        bar.addWidget(self.wires)
         self.dendrites = add("Show dendrites", self._dendrites, check=True)
         add("Make a checkpoint", self.make_checkpoint, "Ctrl+S", show=False)
         add("Copy", lambda: self.canvas and self.canvas.copy(), "Ctrl+C", show=False)
@@ -249,6 +263,25 @@ class Window(QMainWindow):
         self.moon.clicked.connect(self.switch_theme)
         bar.addWidget(self.moon)
         self._set_wheel(self.settings.value("wheel") or "auto")
+        self._set_colors(self.settings.value("colors") or "effect")
+
+    def _tidy(self):
+        if self.document:
+            self.document.tidy()
+            self.canvas.fit()
+
+    def _set_colors(self, value):
+        value = value if value in self.color_acts else "effect"
+        self.settings.setValue("colors", value)
+        for name, act in self.color_acts.items():
+            act.setChecked(name == value)
+        for page in self.pages():
+            page.canvas.color_by(value)
+
+    def _set_only(self, on):
+        for page in self.pages():
+            page.canvas.only = on
+            page.canvas.scene().update()
 
     def _set_wheel(self, value):
         value = value if value in self.wheel_of else "auto"
@@ -292,6 +325,7 @@ class Window(QMainWindow):
         self.parts.fill(theme)
         for page in self.pages():
             page.canvas.theme = theme
+            page.canvas.color_by(page.canvas.colors)
             page.canvas.scene().update()
             page.canvas.viewport().update()
         self.inspector.rebuild()
@@ -381,6 +415,8 @@ class Window(QMainWindow):
         page = Page(document, self.theme)
         canvas = page.canvas
         canvas.wheel = self.settings.value("wheel") or "auto"
+        canvas.only = self.only.isChecked()
+        canvas.color_by(self.settings.value("colors") or "effect")
         canvas.chosen.connect(self.inspector.refresh)
         canvas.said.connect(self.say)
         canvas.opened.connect(self.open_box)

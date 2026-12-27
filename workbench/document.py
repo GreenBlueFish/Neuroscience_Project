@@ -18,6 +18,7 @@ from colfile.network import COPY, Network
 
 from . import view as V
 
+DRAWING = ("positions", "bends", "heights", "colors")        # what the layout file holds
 GONE = object()         # setting a value to GONE removes it
 
 
@@ -73,7 +74,7 @@ class Refused(Exception):
 class Document:
     def __init__(self, path, chip, canvas=None):
         self.path = Path(path)
-        self.state = {"chip": chip, **(canvas or {"positions": {}, "bends": {}, "heights": {}})}
+        self.state = {"chip": chip, **{k: (canvas or {}).get(k, {}) for k in DRAWING}}
         self.done, self.undone = [], []         # (label, the state on the other side)
         self.watchers = []
         self.library = V.Library()
@@ -218,7 +219,7 @@ class Document:
                 self.set(("heights", band.id), band.height)
 
     def make_room(self):
-        """Grow any layer that has become too short, and push down what is below it."""
+        """Fit the height of every layer to what is in it, and move what is below up or down."""
         for name in [band.id for band in self.view.bands]:
             view = self.view
             band = view.band(name)
@@ -227,11 +228,51 @@ class Document:
                 high = band.top + 8 - p.rect[1]
                 if high > 0:
                     self.set(("positions", p.key), [p.x, round(p.y + high, 1)])
-            deepest = max((max(p.rect[3], band.top + 8 + p.rect[3] - p.rect[1]) for p in inside), default=0)
-            short = round(deepest + 6 - band.bottom, 1)
-            if short > 0:
-                self.set(("heights", name), band.height + short)
-                self._shift_below(band.bottom, short, name)
+            need = [max(p.rect[3], band.top + 8 + p.rect[3] - p.rect[1]) for p in inside]
+            need += [min(p.rect[3], band.bottom - 6) for p in view.parts.values()       # these never make it
+                     if p.group in ("device", "pin") and band.top <= p.y < band.bottom]     # taller
+            height = round(max([V.usual_height(name)] + [low + 6 - band.top for low in need]), 1)
+            if abs(height - band.height) > 0.5:
+                usual = height == V.usual_height(name)
+                self.set(("heights", name), GONE if usual else height)
+                self._shift_below(band.bottom, height - band.height, name)
+
+    def _restack(self, old):
+        """Bands came, went or changed places, so what was in each one goes along with it."""
+        new = {b.id: b.top for b in self.view.bands}
+        old = sorted(old, key=lambda b: b.top)
+        if not old or all(new.get(b.id, b.top) == b.top for b in old):
+            return
+        by = {b.id: new[b.id] - b.top for b in old if b.id in new}
+        kept = [b for b in old if b.id in new]
+
+        def shift(y):
+            if y < old[0].top or not kept:
+                return 0
+            return by[next((b for b in kept if y < b.bottom), kept[-1]).id]
+
+        def moved(key, x, y):
+            part = self.view.parts.get(key)
+            go = by.get(part.band, 0) if part and part.group == "cell" else shift(y)
+            return [x, round(y + go, 1)]
+        self.set(("positions",), {k: moved(k, *at) for k, at in self.state["positions"].items()})
+        self.set(("bends",), {k: [[x, round(y + shift(y), 1)] for x, y in line]
+                              for k, line in self.state["bends"].items()})
+
+    def tidy(self):
+        """Forget every place and path, and let the app lay the column out again."""
+        with self.step("Tidy up"):
+            for table in ("positions", "bends", "heights"):
+                self.set((table,), {})
+
+    def paint(self, keys, color):
+        """Give parts and wires a colour by name, or take it away with None."""
+        view = self.view
+        with self.step("Colour"):
+            for key in keys:
+                item = view.parts.get(key) or view.lines.get(key)
+                if item and (key in view.parts or item.kind == "wire"):
+                    self.set(("colors", item.id), color or GONE)
 
     def _shift_below(self, edge, by, skip=()):
         """Move everything lower than `edge`. Cells go by their band, the rest by where they are."""
@@ -271,6 +312,7 @@ class Document:
                     if band.id != part.band:
                         key = self._change_band(part, band)
                 self.set(("positions", key), [round(x, 1), round(y, 1)])
+            self._restack(view.bands)
             self.make_room()
 
     def _change_band(self, part, band):
@@ -319,8 +361,8 @@ class Document:
         """A new population in the band at that height. Returns its key."""
         with self.step("Add"):
             self.settle()
-            band = V.View(bands=self.bands_for(kind)).band_at(y)
-            before = self.view
+            offered, before = self.bands_for(kind), self.view.bands
+            band = V.View(bands=offered).band_at(y)
             base = V.SHORT.get(kind, kind) if band.layer == V.THALAMUS else \
                 f"{band.layer}.{CELL_NAMES.get(kind, kind)}"
             name = self.free_name(F.ID.fullmatch(base) and base or CELL_NAMES.get(kind, kind))
@@ -336,8 +378,8 @@ class Document:
             self._add("populations", item)
             if band.part:
                 self._only_in(name, band)
-            self._bands_appeared(before)
             key = f"{name}@{band.part}" if band.part else name
+            self._restack(before)
             y += self.view.band(band.id).top - band.top
             self.set(("positions", key), [round(x, 1), round(y, 1)])
             self.make_room()
@@ -352,18 +394,6 @@ class Document:
             return have or [V.Band(V.THALAMUS, "Thalamus", 0, V.HEIGHT, V.THALAMUS)]
         chip = dict(self.chip, layers=[*V.items(self.chip, "layers"), {"id": "L1"}])
         return V.build(dict(self.state, chip=chip), str(self.path.parent), self.library).bands
-
-    def _bands_appeared(self, before):
-        """New bands above the thalamus push the thalamus down, with everything beside it."""
-        old = next((b.top for b in before.bands if b.layer == V.THALAMUS), None)
-        new = next((b.top for b in self.view.bands if b.layer == V.THALAMUS), None)
-        if old is not None and new is not None and new != old:
-            moved = {k: [x, y + new - old] for k, (x, y) in self.state["positions"].items() if y >= old}
-            self.set(("positions",), self.state["positions"] | moved)
-            bends = {k: [[x, y + new - old if y >= old else y] for x, y in line]
-                     for k, line in self.state["bends"].items()}
-            if bends:
-                self.set(("bends",), bends)
 
     def add_device(self, kind, x, y):
         with self.step("Add"):
@@ -532,7 +562,7 @@ class Document:
 
     def _forget(self, name):
         """Drop the drawing of something that is gone."""
-        for table in ("positions", "bends"):
+        for table in ("positions", "bends", "colors"):
             for key in list(self.state[table]):
                 if _about(key, name):
                     self.set((table, key), GONE)
@@ -552,7 +582,7 @@ class Document:
             self.settle()
             self.set(("chip", kind, i, "id"), new)
             self._rename_refs(old, new, exact=False)
-            for table in ("positions", "bends"):
+            for table in ("positions", "bends", "colors"):
                 have = self.state[table]
                 self.set((table,), {_renamed(k, old, new): v for k, v in have.items()})
 
@@ -583,6 +613,8 @@ class Document:
                 self.set(("chip", kind, i), GONE)
                 self._rename_refs(name, GONE, exact=False)
                 self._forget(name)
+            self._restack(view.bands)
+            self.make_room()
 
     def copy(self, keys):
         """Parts and the wires between them, as text for the clipboard."""
@@ -596,6 +628,7 @@ class Document:
                     out["items"].setdefault(kind, []).append(item)
         out["positions"] = {k: [p.x, p.y] for k, p in view.parts.items() if p.id in names}
         wires = {w["id"] for w in out["items"].get("wires", ())}
+        out["colors"] = {k: v for k, v in self.state["colors"].items() if k in names | wires}
         out["bends"] = {k: v for k, v in self.state["bends"].items()
                         if k.partition("@")[0] in wires or (k.partition(">")[0].partition("@")[0] in names
                                                             and k.partition(">")[2] in names)}
@@ -660,7 +693,7 @@ class Document:
                 if fresh:
                     have = self.chip.get(kind)
                     self.set(("chip", kind), [*(have if isinstance(have, list) else []), *fresh])
-            self._bands_appeared(before)
+            self._restack(before.bands)
             places = {}
             across = [x for x, _ in data["positions"].values()]
             if at is not None and across:
@@ -673,6 +706,8 @@ class Document:
                     y = band.top + min(64, band.height - 1)
                 places[key] = [round(x + dx, 1), round(y, 1)]
             self.set(("positions",), self.state["positions"] | places)
+            for name, color in data.get("colors", {}).items():
+                self.set(("colors", new[name]), color)
             for key, line in data["bends"].items():
                 for old, name in new.items():
                     if _about(key, old):
@@ -713,6 +748,41 @@ class Document:
                                  [round(p.x + 26 * names.index(n), 1), round(top + p.y - band.top, 1)])
             self._shift_loose(band.bottom, sum(tall) - band.height, names[-1])
             self.make_room()
+
+    def rename_layer(self, old, new):
+        """Rename a layer or a sublayer, and every use of its name in this file."""
+        if old == new:
+            return
+        used = set(V.layers_of(self.chip)) | {b.id for b in self.view.bands} | \
+            {s["id"] for v in V.items(self.chip, "layers") for s in V.sublayers_of(v)}
+        if not F.ID.fullmatch(new):
+            raise Refused("Use English letters, digits, _ - and . only.")
+        if new in used:
+            raise Refused(f'"{new}" is already used for a layer.')
+
+        def swap(value, path=()):
+            """The same tree with the name changed wherever it stands for this layer."""
+            if isinstance(value, dict):
+                return {(new if k == old and path and path[-1] == "sub" else k): swap(v, (*path, k))
+                        for k, v in value.items()}
+            if isinstance(value, list):
+                return [swap(v, path) for v in value]
+            here, above = path[-1] if path else "", path[-2:-1]
+            if value == old and (here == "layer" or here == "id" and path[0] == "layers"
+                                 or here in ("from", "to") and above == ("sub",) or here == "at"):
+                return new
+            if isinstance(value, str) and here in ("from", "to", "on") and value.endswith(f"@{old}"):
+                return value[:-len(old)] + new
+            return value
+
+        with self.step("Rename"):
+            self.settle()
+            self.set(("chip",), swap(self.chip))
+            self.set(("heights",), {new if k == old else k: v for k, v in self.state["heights"].items()})
+            for table in ("positions", "bends"):
+                self.set((table,), {"@".join(new if i and piece == old else piece
+                                             for i, piece in enumerate(k.split("@"))): v
+                                    for k, v in self.state[table].items()})
 
     def _open_layer(self, layer, sublayers):
         have = self.chip.get("layers")
@@ -821,8 +891,8 @@ class Document:
         old = self._saved
         if old is None or old["chip"] is not self.chip:
             save(self.chip, self.path)
-        if old is None or any(old[k] is not self.state[k] for k in ("positions", "bends", "heights")):
-            if any(self.state[k] for k in ("positions", "bends", "heights")) or layout_path(self.path).exists():
+        if old is None or any(old[k] is not self.state[k] for k in DRAWING):
+            if any(self.state[k] for k in DRAWING) or layout_path(self.path).exists():
                 save_canvas(self.state, self.path)
         self._saved, self._stamp = self.state, self._look()
         return True

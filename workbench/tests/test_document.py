@@ -12,6 +12,7 @@ import pytest
 
 from colfile import check, flatten, read, read_canvas
 from workbench import checkpoints
+from workbench import view as V
 from workbench.document import GONE, Document, Refused
 
 ROOT = Path(__file__).parents[2]
@@ -238,15 +239,89 @@ def test_leaving_a_split_layer(folder):
     assert {k for k in d.view.parts if k.startswith("L23.exc")} == {"L23.exc"}
 
 
-def test_cells_make_the_bands_appear_in_a_file_of_boxes(folder):
+def test_a_cell_in_a_file_of_boxes_leaves_them_alone(folder):
+    """Its layers go below the thalamus, so nothing else moves, and they go when it does."""
     d = opened(folder, "two-areas")
     assert [b.id for b in d.view.bands] == ["thalamus"]
-    relay = d.view.parts["relay_first"].y
-    bands = d.bands_for("pv")
-    key = d.add_cell("pv", 0, next(b for b in bands if b.id == "L4").top + 60)
-    assert key == "L4.pv" and len(d.view.bands) == 6
-    assert d.view.parts["relay_first"].y == relay + d.view.band("thalamus").top
-    assert d.add_cell("reticular", 0, 5000) == "trn2" and codes(d) == []
+    before = d.view
+    offered = d.bands_for("sst")
+    assert [b.label for b in offered] == ["Thalamus", "L1", "L2/3", "L4", "L5", "L6"]
+    key = d.add_cell("sst", 0, next(b for b in offered if b.id == "L4").top + 60)
+    assert key == "L4.sst" and d.view.bands == offered
+    for name, part in before.parts.items():
+        assert (d.view.parts[name].x, d.view.parts[name].y) == (part.x, part.y)
+    d.delete([key])
+    assert [(b.id, b.top, b.height) for b in d.view.bands] == [(b.id, b.top, b.height) for b in before.bands]
+    for name, part in before.parts.items():
+        assert (d.view.parts[name].x, d.view.parts[name].y) == (part.x, part.y)
+    assert d.add_cell("reticular", 0, 60) == "trn2" and codes(d) == []
+
+
+def test_layers_shrink_back(tmp_path):
+    """What a part pushed down comes back up when it is moved away or deleted."""
+    d = Document.new(tmp_path / "a.col.json")
+    low = d.add_cell("pyramidal", 0, d.view.band("L6").top + 60)
+    wire = d.connect(low, low, bends=[[50, d.view.band("L6").top + 60]])
+    before = d.state
+    y = d.view.band("L4").top
+    for undo in ("delete", "move"):
+        key = d.add_cell("stellate", 0, y + 118)
+        assert d.view.band("L6").top > V.build(before).band("L6").top
+        d.delete([key]) if undo == "delete" else d.move({key: (300, d.view.band("L6").top + 60)})
+        assert d.view.band("L6").top == V.build(before).band("L6").top and d.state["heights"] == {}
+        assert d.state["positions"][low] == before["positions"][low] and d.state["bends"][wire] == before["bends"][wire]
+
+
+def test_the_thalamus_changes_place_when_the_last_box_goes(folder):
+    d = opened(folder, "two-areas")
+    key = d.add_cell("sst", 0, next(b for b in d.bands_for("sst") if b.id == "L4").top + 60)
+    d.delete(["area1", "area2"])
+    assert [b.id for b in d.view.bands][-1] == "thalamus"
+    for name in (key, "relay_first", "trn"):
+        part = d.view.parts[name]
+        assert d.view.band(part.band).top <= part.y < d.view.band(part.band).bottom
+
+
+def test_tidy_up_and_colours(folder):
+    d = opened(folder, "pd14")
+    fresh, wire = d.view, d.chip["wires"][0]["id"]
+    d.paint(["L4.exc", wire, "background.L4.exc"], "red")
+    d.move({"L4.exc": (700, d.view.band("L6").top + 90)})
+    d.move({"L4.exc": (900, d.view.band("L4").top + 60)})
+    d.rename("L4.exc", "input")
+    assert d.state["colors"] == {"input": "red", wire: "red", "background.L4.exc": "red"}
+    [new] = d.paste(d.copy(["input"]))
+    assert d.state["colors"][new] == "red"
+    d.delete([new, wire])
+    assert set(d.state["colors"]) == {"input", "background.L4.exc"}
+    d.undo()
+    d.delete([new])
+    d.paint([wire], None)
+    d.rename("input", "L4.exc")
+    d.tidy()
+    assert {k: (p.x, p.y) for k, p in d.view.parts.items()} == {k: (p.x, p.y) for k, p in fresh.parts.items()}
+    d.paint(["L4.exc", "background.L4.exc"], None)
+    assert d.state["colors"] == {}
+    d.save()
+    assert Document.open(d.path).state["colors"] == {}
+
+
+def test_rename_a_layer(folder):
+    d = opened(folder, "pd14")
+    d.split("L23")
+    d.set((*d.at("L23.exc@L3"), "start_voltage"), -60)
+    d.connect("L23.exc@L3", "L4.exc")
+    d.connect("L4.exc", "L23.exc@L3", site={"layer": "L3"})
+    places = {k: (p.x, p.y) for k, p in d.view.parts.items()}
+    d.rename_layer("L3", "deep")
+    assert codes(d) == [] and '"L3"' not in json.dumps(d.chip) and "@L3" not in json.dumps(d.chip)
+    assert {k.replace("@L3", "@deep"): v for k, v in places.items()} == {k: (p.x, p.y) for k, p in d.view.parts.items()}
+    d.rename_layer("L23", "upper")
+    assert by(d, "populations", "L23.exc")["layer"] == "upper"
+    assert set(codes(d)) == {"E15"}         # only the layers the format knows have dendrites that reach out
+    for bad in ("L4", "a b"):
+        with pytest.raises(Refused):
+            d.rename_layer("upper", bad)
 
 
 def test_devices_and_pins_connect_the_way_the_file_wants(tmp_path):
