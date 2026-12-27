@@ -62,7 +62,7 @@ The window is only a view onto a much larger canvas:
 
 - **Zoom out for more room.** The layers carry on to the left and right without end, so you can build one group of cells, then another beside it in the same layers, and wire them together.
 - **Use the space around the layers.** Whole columns shown as chips, and devices, can sit above, below or beside them.
-- **Nothing gets squeezed.** Adding parts never shrinks the ones already there. A crowded layer gets taller and pushes the layers below it down, along with their parts and wires.
+- **Nothing gets squeezed.** Adding parts never shrinks the ones already there. A crowded layer gets taller and pushes the layers below it down, along with their parts and wires. It shrinks back when the extra parts go.
 - **It stays readable far out.** When names become too small to read, they hide, while shapes and wires stay visible. Pointing at a part shows its name.
 - **Get back quickly.** Pressing 0 returns to the default size where the mouse is, and F shows everything you have drawn.
 
@@ -84,7 +84,7 @@ Windows does not always say whether scrolling came from a wheel or a trackpad. T
 
 ## Parts and wires
 
-One symbol is a whole population, and one wire is every synapse between two populations. Shape says what a part is, and colour only repeats it.
+One symbol is a whole population, and one wire is every synapse between two populations. Shape says what a part is. Colour repeats it, unless you pick your own.
 
 | Part | Symbol |
 | --- | --- |
@@ -150,7 +150,14 @@ Backgrounds and stimulators can only start a wire. Recorders and probes have no 
 
 The app never undoes your work on a wire. Once you change a path, it is yours, and moving a part only stretches the ends of the wire. Wires you have not touched find a new path when a part they connect to moves, or when something is put in their way. Other wires stay where they are.
 
-Wires that run side by side keep a small gap, so they do not hide each other.
+Wires that leave the same part share a path, with a dot where they branch. Clicking a shared stretch again picks the next wire on it. Other wires that run side by side keep a small gap.
+
+### Colours and tidying
+
+- **Wires menu:** colours wires by effect, by layer, by the part they leave, or not at all. By effect is the usual one, with blue for excite and red for inhibit.
+- **Your own colours:** right-click a part or a wire and choose **Colour**. A coloured part passes its colour to its dendrites and the wires that leave it. Colours are saved in the layout file, so they never change the network.
+- **Show only wires of what is selected:** hides the rest until you turn it off.
+- **Tidy up:** puts every part back in a neat place and finds every path again, including the ones you drew. One undo brings your version back.
 
 ### What the ends mean
 
@@ -189,7 +196,7 @@ Problems: none · Pins with no wires are fine.
 - **Pins** sit on the edges, with inputs on the left and outputs on the right. A filled pin has a wire, and a hollow one is free.
 - **Wiring** works as it does between cells: drag for an automatic path, or click to draw it yourself.
 - **The thalamus** sits between the columns here, so both can share it.
-- **Layers** do not show, because this file has no cells of its own in a layer. Start dragging a cell in, and the bands appear so you can drop it on one.
+- **Layers** do not show, because this file has no cells of its own in a layer. Start dragging a cell in, and the bands appear below the thalamus so you can drop it on one. Nothing already there moves.
 - **Opening a column:** double-click its box, or press **Open this column**. Its layers open in a new tab.
 
 Changing a column changes every copy of it. In stage 3, the number of cells is the one thing you can set separately for each copy. The file can already hold other differences, as in split-layers, and the app keeps them. Editing them comes in stage 5.
@@ -232,6 +239,8 @@ The inspector shows every setting of whatever is selected, with its unit. It is 
 - **Counts:** a wire shows about how many synapses it makes, and a population shows its cells. These are for information and never warn about size.
 - **Nothing selected:** shows the whole chip, with its `n`, defaults, time step, seed, notes and references.
 - **Cells or share:** a population has either a fixed number of cells or a share of the column’s n, and you can switch between them. Only shares grow and shrink when you change n.
+- Long text: notes and labels fill the panel and grow as you type. A button above each one opens it in a large window.
+- Lists: layers, sublayers and references are forms you fold open, with buttons to add and remove. Only layers with a name or split of their own are listed.
 
 ### Your own neuron models
 
@@ -430,7 +439,7 @@ You then try it by hand on your laptop, since tests cannot tell whether it feels
 
 ## Results
 
-93 tests cover the app, and all of them pass on Windows and Linux with Python 3.11 and 3.14. They drive the real window with a simulated mouse and keyboard, with no screen. Nobody has tried it by hand yet.
+110 tests cover the app, and all of them pass on Windows and Linux with Python 3.11 and 3.14. They drive the real window with a simulated mouse and keyboard, with no screen. Rowan first tried it by hand on Dec 27. That led to the shared paths, colours, Tidy up, larger text boxes, and layers that shrink back.
 
 | Check | Result |
 | --- | --- |
