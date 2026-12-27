@@ -1,0 +1,179 @@
+"""One small drawing for each kind of part. Shape says what it is, and colour repeats it."""
+
+import math
+
+from colfile import fields as F
+from PySide6.QtCore import QPointF, QRectF, Qt
+from PySide6.QtGui import QFont, QPainterPath, QPen, QPolygonF
+
+from .view import BODY, CHIP_HEAD, CHIP_WIDTH, PIN_ROW, STEM, TAG_HEIGHT, TAG_WIDTH, chip_height, pin_spot
+
+B = BODY
+FONT = 11
+
+
+def outline(kind):
+    """The body of a cell or a device around (0, 0)."""
+    path = QPainterPath()
+    if kind == "pyramidal":
+        path.addPolygon(QPolygonF([QPointF(0, -B), QPointF(B, B), QPointF(-B, B)]))
+        path.closeSubpath()
+    elif kind == "stellate":
+        points = [QPointF(math.sin(math.pi * i / 5) * r, -math.cos(math.pi * i / 5) * r)
+                  for i, r in enumerate([B, B * 0.46] * 5)]
+        path.addPolygon(QPolygonF(points))
+        path.closeSubpath()
+    elif kind in ("pv", "relay_first", "relay_higher"):
+        path.addEllipse(QPointF(0, 0), B - 2, B - 2)
+    elif kind == "reticular":
+        path.addEllipse(QPointF(0, 0), B + 8, B - 7)
+    elif kind in ("background", "stimulator", "recorder", "probe"):
+        path.addRect(QRectF(-B + 1, -B + 1, 2 * B - 2, 2 * B - 2))
+    else:
+        path.addRoundedRect(QRectF(-B - 7, -B + 6, 2 * B + 14, 2 * B - 12), 9, 9)
+    return path
+
+
+OUTLINES = {}
+
+
+def body(kind):
+    if kind not in OUTLINES:
+        OUTLINES[kind] = outline(kind)
+    return OUTLINES[kind]
+
+
+def edge(kind, side, dy):
+    """How far from the middle the outline is, on one side at one height."""
+    dy = max(-B + 1, min(B - 1, dy))
+    if kind == "pyramidal":
+        return (dy + B) / 2
+    if kind in ("pv", "relay_first", "relay_higher"):
+        return math.sqrt(max((B - 2) ** 2 - dy * dy, 0))
+    if kind == "reticular":
+        return (B + 8) * math.sqrt(max(1 - (dy / (B - 7)) ** 2, 0))
+    if kind == "stellate":
+        return max(B * 0.95 - abs(dy + 6) * 1.9, B * 0.45)
+    if kind in ("sst", "vip", "inhibitory"):
+        return B + 7
+    return B - 1
+
+
+def draw(painter, part, theme, scale, selected=False, wired=()):
+    """Draw a part around its own middle. `wired` holds the chip pins that have a wire."""
+    if part.group == "chip":
+        return _chip(painter, part, theme, scale, selected, wired)
+    if part.group == "pin":
+        return _tag(painter, part, theme, scale, selected)
+    name = "device" if part.group == "device" else "inhibit" if part.kind in F.INHIBITS else "excite"
+    color = theme.color("accent") if selected else theme.color(name)
+    pen = QPen(color, max(2.2 if selected else 1.5, 1 / scale))
+    pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+    painter.setPen(pen)
+    if part.stem:
+        painter.drawLine(QPointF(0, -B), QPointF(0, -B - STEM))
+    painter.setBrush(theme.color("canvas"))
+    painter.drawPath(body(part.kind))
+    painter.setBrush(theme.color("accent" if selected else name, 60 if selected else 34))
+    painter.drawPath(body(part.kind))
+    if scale > 0.3:
+        _marks(painter, part.kind, color, theme)
+    if scale * FONT > 5.5:
+        _text(painter, theme.color("ink"), 0, B + 3, part.label, Qt.AlignmentFlag.AlignHCenter)
+
+
+def _marks(painter, kind, color, theme):
+    painter.setBrush(Qt.BrushStyle.NoBrush)
+    if kind == "pv":
+        painter.setBrush(color)
+        painter.drawEllipse(QPointF(0, 0), 3.5, 3.5)
+    elif kind == "relay_higher":
+        painter.drawEllipse(QPointF(0, 0), B * 0.5, B * 0.5)
+    elif kind == "background":
+        for x, y in ((-12, 9), (-7, -4), (-1, 5), (4, -8), (9, 3), (13, -2)):
+            painter.drawLine(QPointF(x, y - 4), QPointF(x, y + 4))
+    elif kind == "stimulator":
+        painter.drawPolyline([QPointF(*p) for p in ((-13, 8), (-6, 8), (-6, -8), (6, -8), (6, 8), (13, 8))])
+    elif kind == "recorder":
+        painter.setBrush(color)
+        painter.setPen(Qt.PenStyle.NoPen)
+        for x, y in ((-10, -8), (-3, -8), (8, -8), (-7, 0), (3, 0), (11, 0), (-11, 8), (0, 8), (6, 8)):
+            painter.drawEllipse(QPointF(x, y), 1.8, 1.8)
+    elif kind == "probe":
+        points = ((-14, 6), (-7, 4), (-3, -1), (0, -12), (3, 11), (7, 7), (14, 6))
+        painter.drawPolyline([QPointF(*p) for p in points])
+    elif kind in ("sst", "vip", "inhibitory"):
+        name = {"inhibitory": "INH"}.get(kind, kind.upper())
+        _text(painter, theme.color("ink"), 0, -8, name, Qt.AlignmentFlag.AlignHCenter, bold=True)
+
+
+def _text(painter, color, x, y, text, align, bold=False, size=FONT, width=400):
+    font = QFont(painter.font())
+    font.setPixelSize(size)
+    font.setBold(bold)
+    painter.setFont(font)
+    painter.setPen(color)
+    left = {Qt.AlignmentFlag.AlignHCenter: x - width / 2, Qt.AlignmentFlag.AlignRight: x - width}.get(align, x)
+    painter.drawText(QRectF(left, y, width, size + 6), int(align | Qt.AlignmentFlag.AlignTop), text)
+
+
+def _chip(painter, part, theme, scale, selected, wired):
+    w, h = CHIP_WIDTH, chip_height(part)
+    box = QRectF(-w / 2, -h / 2, w, h)
+    color = theme.color("accent" if selected else "bad" if part.missing else "wire")
+    painter.setPen(QPen(color, max(2.2 if selected else 1.4, 1 / scale)))
+    painter.setBrush(theme.color("panel"))
+    painter.drawRoundedRect(box, 9, 9)
+    if selected:
+        painter.setBrush(theme.color("accent", 28))
+        painter.drawRoundedRect(box, 9, 9)
+    readable = scale * FONT > 5.5
+    left, right = Qt.AlignmentFlag.AlignLeft, Qt.AlignmentFlag.AlignRight
+    if scale * 14 > 5.5:
+        _text(painter, theme.color("ink"), -w / 2 + 12, -h / 2 + 10, part.label, left, True, 13, w - 24)
+    if readable:
+        _text(painter, theme.color("faded"), w / 2 - 12, -h / 2 + 12, part.detail, right, width=w / 2)
+        painter.setPen(QPen(theme.color("rule"), 1))
+        painter.drawLine(QPointF(-w / 2 + 12, -h / 2 + CHIP_HEAD - 5), QPointF(w / 2 - 12, -h / 2 + CHIP_HEAD - 5))
+        if part.missing:
+            _text(painter, theme.color("bad"), 0, -h / 2 + CHIP_HEAD + 5, "File not found or broken",
+                  Qt.AlignmentFlag.AlignHCenter)
+    for pin, label, _, _ in part.pins:
+        x, y, side = pin_spot(part, pin)
+        x, y = x - part.x, y - part.y
+        used = pin in wired
+        painter.setPen(QPen(theme.color("ink" if used else "wire"), 1.4))
+        painter.setBrush(theme.color("ink" if used else "canvas"))
+        painter.drawEllipse(QPointF(x, y), 4.5, 4.5)
+        if readable:
+            _text(painter, theme.color("ink" if used else "faded"), x - side * 11, y - 8, label,
+                  right if side > 0 else left, width=w / 2 - 10)
+
+
+def _tag(painter, part, theme, scale, selected):
+    w, h, tip = TAG_WIDTH / 2, TAG_HEIGHT / 2, 9
+    points = [(-w, -h), (w - tip, -h), (w, 0), (w - tip, h), (-w, h)]
+    painter.setPen(QPen(theme.color("accent" if selected else "wire"), max(2 if selected else 1.3, 1 / scale)))
+    painter.setBrush(theme.color("panel"))
+    painter.drawPolygon(QPolygonF([QPointF(*p) for p in points]))
+    if scale * FONT > 5.5:
+        _text(painter, theme.color("ink"), -tip / 2, -8, part.label, Qt.AlignmentFlag.AlignHCenter)
+
+
+def icon(kind, theme, size=26):
+    """The same symbol, small, for the parts list."""
+    from PySide6.QtGui import QIcon, QPainter, QPixmap
+    from .view import Part
+    picture = QPixmap(size * 2, size * 2)
+    picture.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(picture)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    painter.translate(size, size + (5 if kind == "pyramidal" else 0))
+    zoom = size / (B + (18 if kind == "pyramidal" else 12))
+    painter.scale(zoom, zoom)
+    group = "device" if kind in ("background", "stimulator", "recorder", "probe") else "cell"
+    part = Part(kind, kind, group, kind, "", 0, 0, stem=kind == "pyramidal")
+    draw(painter, part, theme, 1)
+    painter.end()
+    picture.setDevicePixelRatio(2)
+    return QIcon(picture)

@@ -56,23 +56,39 @@ def layout_path(chip_path):
     return path.with_name(path.name.removesuffix(".json").removesuffix(".col") + ".layout.json")
 
 
+def read_canvas(chip_path):
+    """Everything about how a chip is drawn. No file means an empty drawing.
+
+    `positions` is {id: [x, y]}, `bends` is {wire: [[x, y], ...]} for wires shaped
+    by hand, and `heights` is {layer: height} for layers taller than usual.
+    """
+    path = layout_path(chip_path)
+    data = load(path) if path.exists() else {}
+    canvas = {key: data.get(key, {}) for key in ("positions", "bends", "heights")}
+    number = lambda v: type(v) in (int, float)
+    point = lambda v: isinstance(v, list) and len(v) == 2 and all(map(number, v))
+    line = lambda v: isinstance(v, list) and all(map(point, v))
+    for key, fits, words in (("positions", point, "Each position must be [x, y]."),
+                             ("bends", line, "Each wire needs a list of [x, y] points."),
+                             ("heights", number, "Each height must be a number.")):
+        if not isinstance(canvas[key], dict) or not all(map(fits, canvas[key].values())):
+            raise ChipError([Problem("E05", str(path), key, words)])
+    return canvas
+
+
+def save_canvas(canvas, chip_path):
+    """Write what `read_canvas` gives. Empty bends and heights are left out."""
+    extra = {key: canvas[key] for key in ("bends", "heights") if canvas.get(key)}
+    _write({"format": FORMAT, "positions": canvas.get("positions", {})} | extra, layout_path(chip_path))
+
+
 def read_layout(chip_path):
     """Where each item sits on the canvas, as {id: [x, y]}. No file means no positions."""
-    path = layout_path(chip_path)
-    if not path.exists():
-        return {}
-    data = load(path)
-    positions = data.get("positions", {})
-    ok = isinstance(positions, dict) and all(
-        isinstance(xy, list) and len(xy) == 2 and all(type(v) in (int, float) for v in xy)
-        for xy in positions.values())
-    if not ok:
-        raise ChipError([Problem("E05", str(path), "positions", "Each position must be [x, y].")])
-    return positions
+    return read_canvas(chip_path)["positions"]
 
 
 def save_layout(positions, chip_path):
-    _write({"format": FORMAT, "positions": positions}, layout_path(chip_path))
+    save_canvas({"positions": positions}, chip_path)
 
 
 def _write(data, path):

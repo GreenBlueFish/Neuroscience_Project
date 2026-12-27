@@ -1,0 +1,769 @@
+"""The window: parts, tabs, settings, problems, automatic saving and checkpoints."""
+
+import os
+from pathlib import Path
+
+from colfile import ChipError
+from PySide6.QtCore import QByteArray, QMimeData, QPoint, QSettings, QSize, Qt, QTimer
+from PySide6.QtGui import QAction, QDrag, QGuiApplication, QIcon, QKeySequence, QPainter, QPixmap
+from PySide6.QtWidgets import (QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QFrame, QHBoxLayout,
+                               QInputDialog, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMainWindow, QMenu,
+                               QMessageBox, QPushButton, QSizePolicy, QSplitter, QStackedWidget, QTabWidget,
+                               QToolBar, QToolButton, QVBoxLayout, QWidget)
+
+from . import checkpoints, symbols
+from . import view as V
+from .canvas import PART_DATA, Canvas
+from .document import Document, Refused
+from .inspector import Inspector, style
+from .theme import DARK, LIGHT
+
+FILES = "Columns (*.col.json);;All files (*)"
+PARTS = (("Parts", (("pyramidal", "Pyramidal"), ("stellate", "Spiny stellate"), ("pv", "PV basket"),
+                    ("sst", "SST"), ("vip", "VIP"), ("inhibitory", "Any inhibitory"))),
+         ("Thalamus", (("relay_first", "First-order relay"), ("relay_higher", "Higher relay"),
+                       ("reticular", "Reticular"))),
+         ("Devices", (("background", "Background"), ("stimulator", "Stimulator"),
+                      ("recorder", "Recorder"), ("probe", "Voltage probe"))))
+SAVE_AFTER = 800        # milliseconds from the first change to the file
+LOOK_EVERY = 1000       # milliseconds between looks at the files on the disk
+
+
+class PartsList(QListWidget):
+    def __init__(self):
+        super().__init__(objectName="parts")
+        self.setFrameShape(QFrame.Shape.NoFrame)
+        self.setDragEnabled(True)
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.setIconSize(QSize(26, 26))
+        self.setFixedWidth(158)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+
+    def fill(self, theme):
+        self.clear()
+        for title, parts in PARTS:
+            head = QListWidgetItem(title)
+            head.setFlags(Qt.ItemFlag.NoItemFlags)
+            font = head.font()
+            font.setBold(True)
+            head.setFont(font)
+            head.setSizeHint(QSize(100, 28))
+            self.addItem(head)
+            for kind, name in parts:
+                item = QListWidgetItem(symbols.icon(kind, theme), name)
+                item.setData(Qt.ItemDataRole.UserRole, kind)
+                item.setToolTip("Drag onto the canvas")
+                self.addItem(item)
+
+    def startDrag(self, actions):
+        item = self.currentItem()
+        kind = item and item.data(Qt.ItemDataRole.UserRole)
+        if kind:
+            data = QMimeData()
+            data.setData(PART_DATA, QByteArray(kind.encode()))
+            drag = QDrag(self)
+            drag.setMimeData(data)
+            empty = QPixmap(1, 1)               # the canvas draws the part itself, at its real size
+            empty.fill(Qt.GlobalColor.transparent)
+            drag.setPixmap(empty)
+            drag.exec(Qt.DropAction.CopyAction)
+
+
+class Page(QWidget):
+    """One tab: a canvas, with a bar above it for when the file was changed by something else."""
+
+    def __init__(self, document, theme):
+        super().__init__()
+        self.document, self.canvas = document, Canvas(document, theme)
+        self.trouble = ""               # why the file cannot be saved, if it cannot
+        self.boxes = None
+        self.bar = QFrame(objectName="bar")
+        row = QHBoxLayout(self.bar)
+        row.setContentsMargins(12, 6, 12, 6)
+        self.words = QLabel()
+        self.words.setWordWrap(True)
+        self.theirs = QPushButton("Load the changed file")
+        self.mine = QPushButton("Keep this version")
+        row.addWidget(self.words, 1)
+        row.addWidget(self.theirs), row.addWidget(self.mine)
+        self.bar.hide()
+        box = QVBoxLayout(self)
+        box.setContentsMargins(0, 0, 0, 0)
+        box.setSpacing(0)
+        box.addWidget(self.bar), box.addWidget(self.canvas, 1)
+
+    def warn(self, words, choose=True):
+        self.words.setText(words)
+        self.theirs.setVisible(choose), self.mine.setVisible(choose)
+        self.bar.setVisible(bool(words))
+
+
+class Window(QMainWindow):
+    def __init__(self, settings=None):
+        super().__init__()
+        self.settings = settings or QSettings("ColumnWorkbench", "ColumnWorkbench")
+        self.setWindowTitle("Column workbench")
+        self.resize(1280, 840)
+
+        self.tabs = QTabWidget(movable=True, documentMode=True)
+        self.tabs.currentChanged.connect(self._tab_changed)
+        self.parts = PartsList()
+        self.parts.itemDoubleClicked.connect(self._add_in_middle)
+        self.inspector = Inspector()
+        self.inspector.setMinimumWidth(300)
+        self.inspector.said.connect(self.say)
+        self.inspector.open_column.connect(self.open_box)
+        self.problems = QListWidget(objectName="problems")
+        self.problems.setFrameShape(QFrame.Shape.NoFrame)
+        self.problems.setWordWrap(True)
+        self.problems.itemClicked.connect(self._go_to_problem)
+        self.problem_title = QLabel(objectName="problem_title")
+
+        below = QWidget()
+        column = QVBoxLayout(below)
+        column.setContentsMargins(0, 0, 0, 0)
+        column.setSpacing(0)
+        column.addWidget(self.problem_title), column.addWidget(self.problems, 1)
+        self.middle = QStackedWidget()
+        self.middle.addWidget(self._start_page()), self.middle.addWidget(self.tabs)
+        across = QSplitter(Qt.Orientation.Horizontal)
+        for widget in (self.parts, self.middle, self.inspector):
+            across.addWidget(widget)
+        across.setStretchFactor(1, 1)
+        across.setSizes([158, 806, 316])
+        down = QSplitter(Qt.Orientation.Vertical)
+        down.addWidget(across), down.addWidget(below)
+        down.setStretchFactor(0, 1)
+        down.setSizes([740, 96])
+        for splitter in (across, down):
+            splitter.setHandleWidth(1)
+            splitter.setChildrenCollapsible(False)
+        self.setCentralWidget(down)
+        self._toolbar()
+        self.statusBar()            # there from the start, so nothing jumps when it speaks
+
+        self.saver = QTimer(self, singleShot=True, interval=SAVE_AFTER, timeout=self.save_all)
+        self.checker = QTimer(self, singleShot=True, interval=150, timeout=self._check)
+        self.looker = QTimer(self, interval=LOOK_EVERY, timeout=self.look_outside)
+        self.looker.start()
+
+        name = self.settings.value("theme")
+        if name not in ("light", "dark"):       # the first time only, copy the computer
+            dark = QGuiApplication.styleHints().colorScheme() == Qt.ColorScheme.Dark
+            name = "dark" if dark else "light"
+        self.set_theme(DARK if name == "dark" else LIGHT)
+        self._tab_changed()
+
+    # -- the frame around everything -----------------------------------------------------
+
+    def _start_page(self):
+        page = QWidget(objectName="start")
+        box = QVBoxLayout(page)
+        box.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        box.setSpacing(10)
+        title = QLabel("Column workbench", objectName="start_title")
+        title.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        box.addWidget(title)
+        for words, action in (("New column", self.new), ("Open a column", self.ask_open)):
+            button = QPushButton(words)
+            button.setFixedWidth(220)
+            button.clicked.connect(action)
+            box.addWidget(button, 0, Qt.AlignmentFlag.AlignCenter)
+        self.recent = QVBoxLayout()
+        self.recent.setSpacing(2)
+        box.addLayout(self.recent)
+        return page
+
+    def _show_recent(self):
+        while self.recent.count():
+            self.recent.takeAt(0).widget().deleteLater()
+        for path in self._recent():
+            link = QToolButton(text=Path(path).name.removesuffix(".col.json"), toolTip=path)
+            link.setAutoRaise(True)
+            link.clicked.connect(lambda _=False, p=path: self.open(p))
+            self.recent.addWidget(link, 0, Qt.AlignmentFlag.AlignCenter)
+
+    def _recent(self):
+        found = self.settings.value("recent") or []
+        return [p for p in ([found] if isinstance(found, str) else found) if os.path.isfile(p)]
+
+    def _toolbar(self):
+        bar = QToolBar(movable=False)
+        bar.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
+        self.addToolBar(bar)
+        self.setContextMenuPolicy(Qt.ContextMenuPolicy.NoContextMenu)
+        self.actions_of = {}
+
+        def add(name, action, keys=None, show=True, needs=True, check=False):
+            act = QAction(name, self)
+            act.setCheckable(check)
+            act.triggered.connect(action)
+            if keys:
+                act.setShortcuts([QKeySequence(k) for k in ([keys] if isinstance(keys, str) else keys)])
+                act.setToolTip(f"{name}  ({act.shortcut().toString()})")
+            self.addAction(act)
+            if show:
+                bar.addAction(act)
+            self.actions_of[name] = act
+            act.needs = needs
+            return act
+
+        add("New", self.new, "Ctrl+N", needs=False)
+        add("Open", self.ask_open, "Ctrl+O", needs=False)
+        add("Checkpoints", self.show_checkpoints)
+        bar.addSeparator()
+        add("Undo", lambda: self.document and self.document.undo(), "Ctrl+Z")
+        add("Redo", lambda: self.document and self.document.redo(), ("Ctrl+Y", "Ctrl+Shift+Z"))
+        bar.addSeparator()
+        add("Fit to window", lambda: self.canvas and self.canvas.fit())
+        self.dendrites = add("Show dendrites", self._dendrites, check=True)
+        add("Make a checkpoint", self.make_checkpoint, "Ctrl+S", show=False)
+        add("Copy", lambda: self.canvas and self.canvas.copy(), "Ctrl+C", show=False)
+        add("Cut", self._cut, "Ctrl+X", show=False)
+        add("Paste", lambda: self.canvas and self.canvas.paste(), "Ctrl+V", show=False)
+        add("Select all", lambda: self.canvas and self.canvas.choose_all(), "Ctrl+A", show=False)
+        add("Close tab", lambda: self.close_tab(self.tabs.currentIndex()), "Ctrl+W", show=False)
+
+        gap = QWidget()
+        gap.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+        bar.addWidget(gap)
+        self.saved = QLabel(objectName="note")
+        bar.addWidget(self.saved)
+        menu = QMenu(self)
+        wheel = menu.addMenu("Scrolling")
+        self.wheel_of = {}
+        for value, words in (("auto", "Work out if it is a wheel or a trackpad"),
+                             ("zoom", "Always zooms"), ("move", "Always moves the view")):
+            act = wheel.addAction(words, lambda v=value: self._set_wheel(v))
+            act.setCheckable(True)
+            self.wheel_of[value] = act
+        for name in ("Make a checkpoint", "Select all", "Close tab"):
+            menu.addAction(self.actions_of[name])
+        more = QToolButton(text="More", popupMode=QToolButton.ToolButtonPopupMode.InstantPopup)
+        more.setMenu(menu)
+        bar.addWidget(more)
+        self.moon = QToolButton(toolTip="Light or dark")
+        self.moon.setAutoRaise(True)
+        self.moon.setIconSize(QSize(18, 18))
+        self.moon.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonIconOnly)
+        self.moon.clicked.connect(self.switch_theme)
+        bar.addWidget(self.moon)
+        self._set_wheel(self.settings.value("wheel") or "auto")
+
+    def _set_wheel(self, value):
+        value = value if value in self.wheel_of else "auto"
+        self.settings.setValue("wheel", value)
+        for name, act in self.wheel_of.items():
+            act.setChecked(name == value)
+        for page in self.pages():
+            page.canvas.wheel = value
+
+    def set_theme(self, theme):
+        self.theme = theme
+        app = QGuiApplication.instance()
+        app.setPalette(theme.palette())
+        t = theme
+        self.setStyleSheet(style(theme) + f"""
+        QMainWindow, #start {{ background: {t.window}; }}
+        #start_title {{ font-size: 20px; font-weight: 600; margin-bottom: 8px; }}
+        QToolBar {{ background: {t.window}; border: none; border-bottom: 1px solid {t.rule}; padding: 3px 8px; spacing: 2px; }}
+        QToolBar QToolButton {{ padding: 4px 8px; border-radius: 4px; border: none; color: {t.ink}; }}
+        QToolBar QToolButton:hover, QToolBar QToolButton:checked {{ background: {t.rule}; }}
+        QToolBar QToolButton:disabled {{ color: {t.faded}; }}
+        QToolBar QToolButton::menu-indicator {{ image: none; }}
+        QSplitter::handle {{ background: {t.rule}; }}
+        QListWidget {{ background: {t.panel}; color: {t.ink}; }}
+        #problem_title {{ background: {t.panel}; font-weight: 600; padding: 6px 12px 2px; }}
+        #problems::item {{ padding: 2px 9px; }}
+        #bar {{ background: {t.panel}; border-bottom: 2px solid {t.bad}; }}
+        QTabWidget::pane {{ border: none; }}
+        QTabBar {{ background: {t.window}; }}
+        QTabBar::tab {{ background: {t.window}; color: {t.faded}; padding: 6px 6px 6px 12px; border: none;
+            border-right: 1px solid {t.rule}; }}
+        QTabBar::tab:selected {{ background: {t.canvas}; color: {t.ink}; }}
+        #close {{ border: none; color: {t.faded}; font-size: 15px; padding: 0 4px; }}
+        #close:hover {{ color: {t.bad}; }}
+        #parts::item:selected, #parts::item:hover {{ background: {t.band}; color: {t.ink}; }}
+        QPushButton {{ background: {t.window}; color: {t.ink}; border: 1px solid {t.rule}; border-radius: 5px;
+            padding: 5px 12px; }}
+        QPushButton:hover {{ border-color: {t.accent}; }}
+        """)
+        self.moon.setIcon(_half_circle(theme))
+        self.parts.fill(theme)
+        for page in self.pages():
+            page.canvas.theme = theme
+            page.canvas.scene().update()
+            page.canvas.viewport().update()
+        self.inspector.rebuild()
+
+    def switch_theme(self):
+        theme = LIGHT if self.theme is DARK else DARK
+        self.settings.setValue("theme", theme.name)
+        self.set_theme(theme)
+
+    def say(self, words):
+        self.statusBar().showMessage(words, 9000)
+
+    def ask(self, title, words, text=""):
+        """One line of text from the user, or None."""
+        answer, ok = QInputDialog.getText(self, title, words, QLineEdit.EchoMode.Normal, text)
+        return answer if ok else None
+
+    def tell(self, title, words):
+        QMessageBox.warning(self, title, words)
+
+    # -- tabs and files --------------------------------------------------------------------
+
+    def pages(self):
+        return [self.tabs.widget(i) for i in range(self.tabs.count())]
+
+    @property
+    def page(self):
+        return self.tabs.currentWidget()
+
+    @property
+    def canvas(self):
+        return self.page.canvas if self.page else None
+
+    @property
+    def document(self):
+        return self.page.document if self.page else None
+
+    def new(self):
+        name, _ = QFileDialog.getSaveFileName(self, "Name the new column and choose its folder",
+                                              os.path.join(self._folder(), "my-column.col.json"), FILES)
+        if name:
+            self.make(name)
+
+    def make(self, name):
+        path = Path(name)
+        path = path.with_name(path.name.removesuffix(".json").removesuffix(".col") + ".col.json")
+        try:
+            path.unlink(missing_ok=True) if self._may_replace(path) else None
+            self._add(Document.new(path))
+        except OSError as error:
+            self.tell("New column", str(error))
+
+    def _may_replace(self, path):
+        """Never quietly replace a column. The file window may already have asked about it."""
+        if not path.exists():
+            return False
+        answer = QMessageBox.question(self, "New column", f"{path.name} already exists. Replace it with an empty column?")
+        return answer == QMessageBox.StandardButton.Yes
+
+    def _folder(self):
+        if self.document:
+            return str(self.document.path.parent)
+        recent = self._recent()
+        return os.path.dirname(recent[0]) if recent else str(Path.home())
+
+    def ask_open(self):
+        names, _ = QFileDialog.getOpenFileNames(self, "Open", self._folder(), FILES)
+        for name in names:
+            self.open(name)
+
+    def open(self, path):
+        """Open a file, or go to its tab if it is already open. Never runs any code."""
+        path = Path(os.path.abspath(path))
+        for page in self.pages():
+            if _same(page.document.path, path):
+                self.tabs.setCurrentWidget(page)
+                return page
+        try:
+            return self._add(Document.open(path))
+        except ChipError as error:
+            self.tell(f"{path.name} cannot be opened", f"{error}\n\nThe file was left as it is.")
+        except OSError as error:
+            self.tell("Open", str(error))
+        return None
+
+    def _add(self, document):
+        page = Page(document, self.theme)
+        canvas = page.canvas
+        canvas.wheel = self.settings.value("wheel") or "auto"
+        canvas.chosen.connect(self.inspector.refresh)
+        canvas.said.connect(self.say)
+        canvas.opened.connect(self.open_box)
+        canvas.asked_split.connect(self.ask_split)
+        document.watchers.append(lambda before, p=page: self._changed(p, before))
+        page.theirs.clicked.connect(lambda: self.take_theirs(page))
+        page.mine.clicked.connect(lambda: self.keep_mine(page))
+        self.tabs.addTab(page, document.name)
+        close = QToolButton(text="\u00d7", toolTip="Close", objectName="close")
+        close.clicked.connect(lambda: self.close_tab(self.tabs.indexOf(page)))
+        self.tabs.tabBar().setTabButton(self.tabs.indexOf(page), self.tabs.tabBar().ButtonPosition.RightSide, close)
+        self.tabs.setCurrentWidget(page)
+        self.tabs.setTabToolTip(self.tabs.indexOf(page), str(document.path))
+        path = str(document.path)
+        self.settings.setValue("recent", [path, *[p for p in self._recent() if p != path]][:8])
+        return page
+
+    def open_box(self, name):
+        """Open the file a box is a copy of."""
+        item = self.document.find(name)[2]
+        use = item and item.get("use")
+        if isinstance(use, str):
+            path = os.path.join(self.document.path.parent, *use.split("/"))
+            if os.path.isfile(path):
+                self.open(path)
+            else:
+                self.say(f'There is no file "{use}".')
+
+    def close_tab(self, i):
+        page = self.tabs.widget(i)
+        if page and self._save(page, closing=True):
+            self.tabs.removeTab(i)
+            page.deleteLater()
+
+    def closeEvent(self, event):
+        for page in self.pages():
+            if not self._save(page, closing=True):
+                self.tabs.setCurrentWidget(page)
+                return event.ignore()
+        event.accept()
+
+    def _tab_changed(self, _=None):
+        self.middle.setCurrentIndex(1 if self.tabs.count() else 0)
+        if not self.tabs.count():
+            self._show_recent()
+        for act in self.actions_of.values():
+            act.setEnabled(not act.needs or bool(self.page))
+        self.dendrites.setChecked(bool(self.canvas) and self.canvas.dendrites)
+        self.inspector.look_at(self.canvas)
+        self._check()
+        self._show_saved()
+
+    # -- keeping up with changes -------------------------------------------------------------
+
+    def _changed(self, page, before):
+        if not self.saver.isActive():           # counted from the first change, so it is never late
+            self.saver.start()
+        if page is self.page:
+            self.inspector.refresh()
+            self.checker.start()
+            self._show_saved()
+
+    def save_all(self):
+        for page in self.pages():
+            self._save(page)
+
+    def _save(self, page, closing=False):
+        """Write a page's file. False when it has to wait for an answer."""
+        document, was = page.document, page.document.dirty
+        try:
+            done = document.save()
+        except OSError as error:
+            page.trouble = str(error)
+            page.warn(f"This column cannot be saved: {error}. It will be tried again.", choose=False)
+            self.saver.start()
+            self._show_saved()
+            if closing:
+                answer = QMessageBox.question(self, "Close", f"{document.name} could not be saved, so its last "
+                                              "changes would be lost. Close it anyway?")
+                return answer == QMessageBox.StandardButton.Yes
+            return False
+        if page.trouble:
+            page.trouble = ""
+            page.warn("")
+        if not done:
+            self._ask_which(page)
+        elif was:
+            self._others_changed(page)
+        self._show_saved()
+        return done
+
+    def _others_changed(self, page):
+        """Boxes in other tabs may be copies of this column."""
+        for other in self.pages():
+            if other is not page and V.items(other.document.chip, "chips"):
+                other.document.refresh()
+                other.canvas.sync()
+        self.checker.start()
+
+    def _ask_which(self, page):
+        page.warn(f"{page.document.path.name} was changed by something else, so automatic saving is paused. "
+                  "Which version do you want? The other one becomes a checkpoint.")
+
+    def look_outside(self):
+        """Notice files that something else changed."""
+        for page in self.pages():
+            if page.bar.isHidden() and page.document.changed_outside():
+                self._ask_which(page)
+            now = self._box_files(page.document)
+            if page.boxes is not None and now != page.boxes:
+                page.document.refresh()
+                page.canvas.sync()
+                self.checker.start()
+            page.boxes = now
+
+    @staticmethod
+    def _box_files(document):
+        out = []
+        for item in V.items(document.chip, "chips"):
+            use = item.get("use")
+            if isinstance(use, str):
+                try:
+                    out.append((use, os.stat(os.path.join(document.path.parent, *use.split("/"))).st_mtime_ns))
+                except OSError:
+                    out.append((use, None))
+        return out
+
+    def take_theirs(self, page):
+        mine = page.document.state
+        try:
+            page.document.take_theirs()
+        except (ChipError, OSError) as error:
+            return self.tell("The changed file cannot be opened", str(error))
+        checkpoints.make(page.document, "This version, before loading the changed file", mine)
+        page.warn("")
+
+    def keep_mine(self, page):
+        try:
+            theirs = Document.open(page.document.path).state
+            checkpoints.make(page.document, "The changed file, before keeping this version", theirs)
+        except (ChipError, OSError):
+            self.say("The changed file could not be read, so it was not kept as a checkpoint.")
+        page.document.keep_mine()
+        page.warn("")
+        self._show_saved()
+
+    def _show_saved(self):
+        page = self.page
+        words = "" if not page else "not saved" if page.trouble or not page.bar.isHidden() else \
+            "saving" if page.document.dirty else "saved"
+        self.saved.setText(f"{page.document.name}, {words}  " if page else "")
+
+    # -- problems -------------------------------------------------------------------------------
+
+    def _check(self):
+        self.problems.clear()
+        if not self.document:
+            return self.problem_title.setText("")
+        found, notes = self.document.check()
+        self.problem_title.setText(f"Problems: {len(found) or 'none'}")
+        here = os.path.normcase(os.path.abspath(self.document.path))
+        for problem in found:
+            other = os.path.normcase(os.path.abspath(problem.file)) != here
+            where = f"{Path(problem.file).name}  {problem.path}" if other else problem.path
+            item = QListWidgetItem(f"{problem.code}   {where}   {problem.message} {problem.fix}".rstrip())
+            item.setData(Qt.ItemDataRole.UserRole, (problem.file if other else "", problem.path))
+            item.setForeground(self.theme.color("bad"))
+            self.problems.addItem(item)
+        for note in notes:
+            item = QListWidgetItem(f"Note   {note}")
+            item.setForeground(self.theme.color("faded"))
+            self.problems.addItem(item)
+
+    def _go_to_problem(self, item):
+        data = item.data(Qt.ItemDataRole.UserRole)
+        if not data:
+            return
+        file, path = data
+        if file and not self.open(file):
+            return
+        self.go_to(path)
+
+    def go_to(self, path):
+        """Select what a problem is about, such as wires/w7/p, and bring it into view."""
+        canvas, view = self.canvas, self.document.view
+        kind, _, rest = path.partition("/")
+        name = rest.partition("/")[0]
+        items = self.document.chip.get(kind)
+        if name.isdigit() and isinstance(items, list) and int(name) < len(items) and isinstance(items[int(name)], dict):
+            name = str(items[int(name)].get("id", name))
+        keys = {k for k, p in view.parts.items() if p.id == name} | \
+            ({k for k, line in view.lines.items() if line.id == name} if kind == "wires" else set())
+        canvas.selection = keys
+        canvas.scene().update()
+        canvas.chosen.emit()
+        if keys:
+            canvas.ready = True
+            key = sorted(keys)[0]
+            canvas.finish_routes()
+            spot = (view.parts[key].x, view.parts[key].y) if key in view.parts else \
+                canvas.lines_of[key].points[len(canvas.lines_of[key].points) // 2]
+            canvas._put(QPoint(int(spot[0]), int(spot[1])), QPoint(canvas.viewport().rect().center()).toPointF())
+        else:
+            self.say("This one is not on the canvas. It is in the settings of the whole column.")
+
+    # -- buttons ------------------------------------------------------------------------------------
+
+    def _add_in_middle(self, item):
+        kind = item.data(Qt.ItemDataRole.UserRole)
+        if kind and self.canvas:
+            self.canvas.place(kind, self.canvas.scene_point(self.canvas.viewport().rect().center()))
+
+    def _dendrites(self, on):
+        if self.canvas:
+            self.canvas.show_dendrites(on)
+
+    def _cut(self):
+        if self.canvas:
+            self.canvas.copy(), self.canvas.delete()
+
+    def ask_split(self, layer):
+        """Names and a ratio for a layer that has never been split."""
+        dialog = QDialog(self, windowTitle=f"Split {layer}")
+        form = QFormLayout(dialog)
+        names = QLineEdit(f"{layer}a, {layer}b")
+        ratio = QLineEdit("1, 1")
+        form.addRow(QLabel("Give the new layers names from top to bottom, and how the cells are shared out."))
+        form.addRow("Names", names), form.addRow("Ratio", ratio)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        buttons.accepted.connect(dialog.accept), buttons.rejected.connect(dialog.reject)
+        form.addRow(buttons)
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            self.split(layer, names.text(), ratio.text())
+
+    def split(self, layer, names, ratio):
+        names = [n.strip() for n in names.split(",") if n.strip()]
+        try:
+            shares = [float(r) for r in ratio.replace(":", ",").split(",")]
+            shares = [int(s) if s == int(s) else s for s in shares]
+            if len(shares) != len(names) or min(shares) < 0 or not sum(shares):
+                raise ValueError
+        except (ValueError, OverflowError):
+            return self.say("Give one number for each name, such as 1, 2.")
+        try:
+            self.document.split(layer, list(zip(names, shares)))
+        except Refused as error:
+            self.say(str(error))
+
+    # -- checkpoints -----------------------------------------------------------------------------------
+
+    def make_checkpoint(self):
+        if self.document:
+            name = self.ask("Checkpoint", "Name this checkpoint, or leave it empty to use the date and time.")
+            if name is not None:
+                self.keep_checkpoint(name)
+
+    def keep_checkpoint(self, name=""):
+        self._save(self.page)
+        try:
+            point = checkpoints.make(self.document, name)
+        except OSError as error:
+            return self.tell("Checkpoint", str(error))
+        self.say(f'Checkpoint "{point.name}" made.')
+
+    def show_checkpoints(self):
+        if self.document:
+            Checkpoints(self).exec()
+
+
+class Checkpoints(QDialog):
+    """The list of checkpoints of the open column, newest first."""
+
+    def __init__(self, window):
+        super().__init__(window, windowTitle=f"Checkpoints of {window.document.name}")
+        self.window_, self.document = window, window.document
+        self.resize(460, 420)
+        self.list = QListWidget()
+        self.list.itemDoubleClicked.connect(self.look)
+        box = QVBoxLayout(self)
+        hint = QLabel("Ctrl+S makes one. Going back first keeps what you have now as another.", objectName="note")
+        hint.setWordWrap(True)
+        box.addWidget(hint), box.addWidget(self.list, 1)
+        self.buttons = []
+        for row in ((("Look at it", self.look), ("Go back to it", self.go_back), ("Save as a new column", self.save_as)),
+                    (("Rename", self.rename), ("Delete", self.delete))):
+            line = QHBoxLayout()
+            for words, action in row:
+                button = QPushButton(words)
+                button.clicked.connect(action)
+                button.setAutoDefault(False)
+                line.addWidget(button)
+                self.buttons.append(button)
+            if len(row) == 2:
+                line.addStretch(1)
+            box.addLayout(line)
+        self.fill()
+
+    def fill(self):
+        self.points = checkpoints.every(self.document)
+        self.list.clear()
+        for point in self.points:
+            named = point.name != point.when
+            self.list.addItem(f"{point.name}\n{point.when}" if named else point.name)
+        self.list.setCurrentRow(0)
+        for button in self.buttons:
+            button.setEnabled(bool(self.points))
+
+    @property
+    def point(self):
+        row = self.list.currentRow()
+        return self.points[row] if 0 <= row < len(self.points) else None
+
+    def look(self, _=None):
+        if not self.point:
+            return
+        dialog = self.preview()
+        dialog.exec()
+
+    def preview(self):
+        """An old version on a canvas that cannot be changed."""
+        state = checkpoints.look(self.point)
+        dialog = QDialog(self, windowTitle=self.point.name)
+        dialog.resize(900, 640)
+        copy = Document(self.document.path, state["chip"], {k: v for k, v in state.items() if k != "chip"})
+        dialog.canvas = Canvas(copy, self.window_.theme)
+        dialog.canvas.frozen = True
+        dialog.canvas.wheel = self.window_.canvas.wheel
+        dialog.canvas.setAcceptDrops(False)
+        box = QVBoxLayout(dialog)
+        box.setContentsMargins(0, 0, 0, 0)
+        box.addWidget(dialog.canvas)
+        return dialog
+
+    def go_back(self, _=None):
+        if not self.point:
+            return
+        name = self.point.name
+        kept = checkpoints.go_back(self.document, self.point)
+        self.window_.say(f'Back at "{name}".' if kept else f'"{name}" is the same as what you have now.')
+        self.accept()
+
+    def save_as(self, _=None):
+        name = self.window_.ask("Save as a new column", "Name of the new column. It goes in the same folder.",
+                                f"{self.document.name}-2") if self.point else None
+        if name and name.strip():
+            try:
+                path = checkpoints.save_as(self.document, self.point, name.strip())
+            except OSError as error:
+                return self.window_.tell("Save as a new column", str(error))
+            self.window_.open(path)
+            self.accept()
+
+    def rename(self, _=None):
+        name = self.window_.ask("Rename", "New name", self.point.name) if self.point else None
+        if name:
+            checkpoints.rename(self.point, name)
+            self.fill()
+
+    def delete(self, _=None):
+        if self.point and QMessageBox.question(self, "Delete", f'Delete "{self.point.name}"? This cannot be undone.') \
+                == QMessageBox.StandardButton.Yes:
+            checkpoints.delete(self.point)
+            self.fill()
+
+
+def _same(a, b):
+    try:
+        return os.path.samefile(a, b)
+    except OSError:
+        return os.path.normcase(os.path.abspath(a)) == os.path.normcase(os.path.abspath(b))
+
+
+def _half_circle(theme):
+    picture = QPixmap(36, 36)
+    picture.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(picture)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    pen = painter.pen()
+    pen.setColor(theme.color("ink"))
+    pen.setWidthF(2.5)
+    painter.setPen(pen)
+    painter.drawEllipse(5, 5, 26, 26)
+    painter.setBrush(theme.color("ink"))
+    painter.drawPie(5, 5, 26, 26, -90 * 16, 180 * 16)
+    painter.end()
+    return QIcon(picture)

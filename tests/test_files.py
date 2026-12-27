@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 import colfile.io
-from colfile import ChipError, Spread, check, flatten, read, read_layout, save, save_layout
+from colfile import ChipError, Spread, check, flatten, read, read_canvas, read_layout, save, save_canvas, save_layout
 from colfile.cli import main
 from colfile.fields import json_schema
 
@@ -119,6 +119,17 @@ def test_2_2_2_4_2_6_order_ext_and_numbers(tmp_path):
     assert list(json.loads(text)) == ["format", "name", "run", "ext"]
     assert '"step": 4.0,\n    "seed": 4' in text and '"é"' in text
     assert '"z": [\n      null,\n      1.0\n    ],\n    "a": 4' in text
+
+
+def test_canvas_keeps_bends_and_heights(tmp_path):
+    chip = tmp_path / "pair.col.json"
+    canvas = {"positions": {"a": [1, 2]}, "bends": {"w": [[0, 1], [2.5, 1]]}, "heights": {"L5": 240}}
+    save_canvas(canvas, chip)
+    assert read_canvas(chip) == canvas and read_layout(chip) == {"a": [1, 2]}
+    for key, bad in (("bends", {"w": [1, 2]}), ("heights", {"L5": "tall"})):
+        save_canvas(canvas | {key: bad}, chip)
+        with pytest.raises(ChipError):
+            read_canvas(chip)
 
 
 def test_2_5_layout(tmp_path):

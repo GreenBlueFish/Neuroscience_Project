@@ -1,9 +1,10 @@
 # Cortical column workbench
 
-Two parts so far:
+Three parts so far:
 
 - **Stage 1, `colfile`:** reads, checks, saves and flattens column files. It is described here.
 - **Stage 2, `colengine`:** runs them one time step at a time. See [engine/README.md](engine/README.md).
+- **Stage 3, `workbench`:** the window where you draw columns. See [workbench/README.md](workbench/README.md).
 
 ## colfile
 

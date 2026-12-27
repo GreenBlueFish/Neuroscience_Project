@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "colfile"
-version = "0.2.1"
-description = "Read, check, save and flatten cortical-column model files (stage 1)."
+version = "0.3.0"
+description = "Cortical column files (colfile) and the window for drawing them (workbench)."
 readme = "README.md"
 requires-python = ">=3.11"
 license = "MIT"
@@ -18,11 +18,18 @@ dev = [
     "hypothesis>=6",
 ]
 
+app = [
+    "PySide6-Essentials>=6.8",
+]
+
 [project.scripts]
 colfile = "colfile.cli:main"
 
+[project.gui-scripts]
+workbench = "workbench.__main__:main"
+
 [tool.setuptools]
-packages = ["colfile"]
+packages = ["colfile", "workbench"]
 
 [tool.pytest.ini_options]
-testpaths = ["tests"]
+testpaths = ["tests"]        # the app has its own, in workbench/tests
