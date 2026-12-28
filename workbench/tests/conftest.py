@@ -32,7 +32,7 @@ def window(app, tmp_path, monkeypatch):
     # An error inside a click only prints. Here it fails the test.
     errors = []
     monkeypatch.setattr(sys, "excepthook", lambda *error: errors.append("".join(traceback.format_exception(*error))))
-    from PySide6.QtCore import QSettings
+    from PySide6.QtCore import QCoreApplication, QEvent, QSettings
     from workbench.window import Window
     window = Window(QSettings(str(tmp_path / "settings.ini"), QSettings.Format.IniFormat))
     window.told = []
@@ -43,8 +43,11 @@ def window(app, tmp_path, monkeypatch):
     yield window
     for page in window.pages():
         page.document.watchers.clear()
+        window.runbar.close_run(page)
+    window.sweeper.stop()
     window.looker.stop(), window.saver.stop(), window.checker.stop()
     window.hide()
     window.deleteLater()
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)         # now, not in the middle of a later test
     app.processEvents()
     assert not errors, errors[0]

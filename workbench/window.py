@@ -1,5 +1,6 @@
 """The window: parts, tabs, settings, problems, automatic saving and checkpoints."""
 
+import gc
 import os
 from pathlib import Path
 
@@ -215,6 +216,9 @@ class Window(QMainWindow):
         self.checker = QTimer(self, singleShot=True, interval=150, timeout=self._check)
         self.looker = QTimer(self, interval=LOOK_EVERY, timeout=self.look_outside)
         self.looker.start()
+        gc.disable()                # see _sweep
+        self.sweeper = QTimer(self, interval=500, timeout=self._sweep)
+        self.sweeper.start()
 
         name = self.settings.value("theme")
         if name not in ("light", "dark"):       # the first time only, copy the computer
@@ -700,6 +704,18 @@ class Window(QMainWindow):
 
     def tell(self, title, words):
         QMessageBox.warning(self, title, words)
+
+    @staticmethod
+    def _sweep():
+        """Free unused memory from here, the thread of the window.
+
+        Python would do it in whatever thread happens to be busy. When that is the thread of a run, it
+        could delete parts of the window there, which Qt does not survive.
+        """
+        for generation, most in enumerate((2000, 10, 10)):
+            if gc.get_count()[generation] <= most:
+                break
+            gc.collect(generation)
 
     # -- tabs and files --------------------------------------------------------------------
 

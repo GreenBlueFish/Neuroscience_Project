@@ -48,8 +48,9 @@ def read_speed(text):
 class Live:
     """The run of one drawing, as the window sees it."""
 
-    def __init__(self, document, models):
-        self.document, self.runner = document, Runner(models)
+    def __init__(self, document):
+        folder = self.folder = [""]                 # of the user's own neuron models. The runner may hold on to
+        self.document, self.runner = document, Runner(lambda: folder[0])        # this list, but to nothing of Qt
         self.run, self.time, self.kept_from = 0, 0.0, 0.0
         self.places = self.glow = self.flat = None
         self.moment = None              # the earlier moment that is shown, or None for the present
@@ -242,7 +243,8 @@ class RunBar(QToolBar):
             self.window_.say("There are no cells to run yet. Drag some onto the canvas.")
             return None
         if not self.home.live:
-            self.home.live = Live(document, lambda: self.window_.settings.value("models") or "")
+            self.home.live = Live(document)
+        self.home.live.folder[0] = self.window_.settings.value("models") or ""
         return flat
 
     def ready(self):

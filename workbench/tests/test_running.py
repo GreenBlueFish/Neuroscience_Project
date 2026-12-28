@@ -433,3 +433,28 @@ def test_random_running(window, folder, hand, seed):
             page.live.runner.pause()
             page.live.runner.wait()
     assert not window.told, window.told
+
+
+def test_only_the_window_frees_memory(running):
+    """Qt parts must never be deleted by the thread of a run."""
+    import gc
+    import threading
+    where, old = set(), gc.get_threshold()
+
+    def note(phase, info):
+        where.add(threading.current_thread().name)
+    gc.callbacks.append(note)
+    gc.set_threshold(20, 2, 2)
+    try:
+        assert not gc.isenabled()
+        running.runbar.set("slower", 0)
+        running.runbar.toggle()
+        until(running, lambda: running.page.live.time > 300)
+        for _ in range(3000):
+            [[] for _ in range(3)]
+        running._sweep()
+        rest(running)
+    finally:
+        gc.callbacks.remove(note)
+        gc.set_threshold(*old)
+    assert where <= {"MainThread"}
