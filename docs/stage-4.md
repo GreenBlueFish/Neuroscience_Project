@@ -70,6 +70,8 @@ Holding Space and dragging still moves the canvas, as in stage 3. None of these 
 - **Building first:** the engine picks every connection before the first step. That takes 0.1 s for 5,000 cells and about 50 s for full-size pd14. The window keeps working meanwhile, and you can cancel. If the network cannot fit in memory, Run says how much it needs.
 - **Same seed, same run:** starting over gives exactly the same spikes, until you change something.
 - **Problems:** a drawing with problems does not run. The first problem is shown instead.
+- **Your own neuron models:** choose your folder once under More → Models folder. Each model is a Python class, written as the engine’s README shows. If a column needs a model that is not there, Run says which one.
+- **Several tabs:** each tab keeps its own run, and one runs at a time. Switching to another tab pauses the one you leave. Closing a tab ends its run.
 
 ### Changing things during a run
 
@@ -94,7 +96,7 @@ Select a group and press **Send pulse**. The small arrow beside the button opens
 | Share of the cells that take part | 100% |
 | Which group | The selected one, or one you pin so you need not select it each time |
 
-These settings are saved with the drawing. For input that repeats in every run, add a stimulator.
+A chosen cell fires even when other cells are holding it back, unless it is still resting after its last spike. These settings are saved with the drawing. For input that repeats in every run, add a stimulator.
 
 ### Run settings
 
@@ -109,7 +111,7 @@ These settings are saved with the drawing. For input that repeats in every run, 
 | Save the network | On | Turn it off for long runs, such as machine learning |
 | Save every | 10 ms | Shorter makes going back quicker, but the same number of saves then covers less time |
 | Keep the last | 100 saves | How many are kept before the oldest is dropped |
-| Spikes to keep with saving off | Last 1,000 ms | Older spikes are dropped, so a long run does not fill the memory. It can be 0, which changes nothing in the run |
+| Spikes to keep with saving off | Last 1,000 ms | Older spikes are dropped, so a long run does not fill the memory. It can be 0. The app then still holds the few ms it needs for the glow |
 | Run without drawing | Off | Skips the glow, dots and charts, and runs as fast as possible. The run bar still shows the time. Pausing draws the current moment |
 
 Each has a button to go back to its starting value. The window also shows how much memory the saves will take at the current size, as a fact and not a warning.
@@ -135,6 +137,8 @@ The app keeps a list of every pulse you send and every value you change while a 
 - **After going back in time:** whatever came after that moment leaves the list too, as it is no longer part of the run. If the drawing’s values have changed since that moment, the list gets those changes at that moment.
 - **Your drawing:** repeating sets it back to the start of the run. One undo brings your version back.
 - **Start over is different:** it uses the drawing as it is now, with no pulses and no changes along the way.
+- **While it repeats:** the drawing changes along with it, as it did the first time. If you send a pulse or change something yourself, the rest of the list is dropped and the run carries on from there as a new one.
+- **A new list:** begins every time a run starts over. Make a checkpoint first if you want to keep the old one.
 
 ### Exporting spikes
 
@@ -147,7 +151,7 @@ The app keeps a list of every pulse you send and every value you change while a 
 | Time | Everything that is kept, or a part you type |
 | Voltages from probes | Off. When on, they go in a second file |
 
-- **NumPy:** small and quick to read in Python. It also holds the name and size of every group, the time step, the seed and whether calm was on.
+- **NumPy:** small and quick to read in Python. Its arrays are time\_ms, group and cell, with one entry per spike, then names and sizes of the groups, step\_ms, seed, and calm for each group.
 - **Table:** one line per spike with `time_ms`, `group` and `cell`, for Excel, MATLAB or anything else. One second of full-size pd14 is about 255,000 spikes, or 5 MB.
 - **Names:** the same as on the canvas. A group inside a box has the box in front, such as `area1/L4.exc`. Cells count from 0.
 - **With saving off:** only the last part of the run is there to export. The window says from which moment, so raise the amount to keep before a run you want to export whole.
@@ -166,7 +170,7 @@ print(data["time_ms"][l4], data["cell"][l4])
 
 A small copy of a large column goes wild unless something makes up for the missing cells. Each cell in full-size pd14 gets thousands of inputs. Shrink the column and it gets far fewer, so the balance between excitation and inhibition is lost while the background stays just as strong.
 
-I ran pd14 at 2,000 cells for half a second, once with each setting, to see how much this matters. The full-size figures are from stage 2. Rates are spikes per second per cell:
+I ran pd14 at 2,000 cells for half a second, once with each setting, and left out the first 100 ms. The full-size figures are from stage 2. Rates are spikes per second per cell:
 
 | Group | Full size, 77,169 cells | 2,000 cells, calm switch off | 2,000 cells, calm switch on |
 | --- | --- | --- | --- |
@@ -219,6 +223,7 @@ The brighter a group, the larger the share of its cells that just fired. A share
 - **Your own scale:** the 20%, the 5 ms and the curve can all be changed in Run settings.
 - **At high speed:** every spike since the last picture counts, so a short burst is never skipped.
 - **Pointing at a group:** shows its firing rate and the share that just fired.
+- **Selecting during a run:** does not fade the other groups, as it does while you draw, so everything can still be seen glowing.
 
 | Share that just fired | Brightness | Typical of |
 | --- | --- | --- |
@@ -227,15 +232,15 @@ The brighter a group, the larger the share of its cells that just fired. A share
 | 10% | 71% | A pulse arriving |
 | 20% or more | 100% | A strong burst |
 
-**Columns shown as boxes** get a small light for each layer, so you can follow a pulse from one column to the next. Double-click a box during a run to look inside that copy. You can watch it there, but changing the column still happens in its own file.
+**Columns shown as boxes** get a small light for each layer, so you can follow a pulse from one column to the next. Double-click a box during a run to look inside that copy. There you can watch, open Cells, send a pulse and add a probe. The probe goes into the drawing that holds the box. Changing the column itself still happens in its own file.
 
 ## Spikes and voltages
 
 ### The spike chart
 
-Every spike is a dot. Time runs from left to right, and each group has its own band, in the order of the layers.
+Every spike is a dot. Time runs from left to right, and each group has its own band, in the order of the layers. Columns drawn as boxes follow one another.
 
-- **Selecting:** click a group on the canvas and only that group shows. Select nothing and all of them show.
+- **Selecting:** click a group on the canvas and only that group shows. Click a box to see all of its groups. Select nothing and every group shows, or only those a recorder points at.
 - **Which cells:** each band has a row for every cell. When a group has more cells than the band has pixels, several cells share a row and a darker dot means more spikes.
 - **Rates:** a switch turns the dots into a line of spikes per second for each group, averaged over 10 ms. You can change the 10 ms.
 - **Zooming:** the wheel zooms in time, just as on the canvas. The chart follows the present until you move it yourself.
@@ -287,9 +292,9 @@ The engine saves the whole network every 10 ms and keeps the last 100 saves, whi
 | Saved states, with one-part cells | about 5 MB | about 180 MB |
 | Spikes | about 1 MB | about 2 MB |
 
-Cells with dendrites need more, as each part has a voltage of its own. With saving on, spikes are kept for the whole run.
+Cells with dendrites need more, as each part has a voltage of its own. With saving on, spikes and probe voltages are kept for the whole run.
 
-**With saving off,** the run keeps only its starting state and does not stop to make saves. Only the last 1,000 ms of spikes are kept, or as much as you choose in Run settings. You can drag back and look within that part. Carrying on from an earlier moment replays from the start, so it takes as long as the run took.
+**With saving off,** the run keeps only its starting state and does not stop to make saves. Only the last 1,000 ms of spikes and probe voltages are kept, or as much as you choose in Run settings. You can drag back and look within that part. Carrying on from an earlier moment replays from the start, so it takes as long as the run took.
 
 ## How it is built
 
@@ -317,14 +322,14 @@ In words:
 | Choice | Decision | Reason |
 | --- | --- | --- |
 | Where the engine runs | On its own thread, beside the window | A slow network makes the run slow, never the window |
-| What the glow and dots draw from | The list of spikes | The past looks exactly like it did live |
+| What the glow and dots draw from | The list of spikes | Any moment can be drawn again from them |
 | Drawing the dots | As one picture, not as thousands of shapes | I timed 21,915 dots: 2.5 ms as one picture, against 70 ms as shapes |
 | Installing the engine | Only needed to run | You can still draw without it, and Run explains what to install |
-| Neuron models written in Python | Work, but can make the window stutter | Python runs one thing at a time |
+| Neuron models written in Python | Read from one folder you choose, never from the folder of a file you open | Opening someone else’s column must never run their code. These models can also make the window stutter, because Python runs one thing at a time |
 
 ### Additions to earlier stages
 
-- **Engine:** the spikes since a given step, the connections of one cell in either direction, probes added during a run, new values for a setting with a spread, running with saving off, dropping old spikes, and building that leaves the window free and can be cancelled. This becomes engine 0.2.0, with a new download.
+- **Engine:** the spikes since a given step, the connections of one cell in either direction, probes added during a run, new values for a setting with a spread, running with saving off, dropping old spikes, making chosen cells fire at once, and building that leaves the window free and can be cancelled. This becomes engine 0.2.0, with a new download.
 - **File format:** the layout file gets the settings for watching and the run list, and a column or a box gets two new fields, its full size and **Calm small columns**. Older files still open and run as before.
 - **Going faster later:** the runner only asks the engine for steps. The long-run update can use the same engine without a window.
 
@@ -353,6 +358,8 @@ workbench/
 - 1.8 The user SHALL be able to set any speed compared with real life, by slider or by typing.
 - 1.9 The user SHALL be able to set the time of the longer step to any whole number of time steps.
 - 1.10 WHILE Run without drawing is on, the app SHALL draw only the time, and the spikes SHALL be the same as with drawing.
+- 1.11 The app SHALL load neuron models only from the folder the user chose. IF a model is missing, THEN it SHALL NOT run and SHALL name the model.
+- 1.12 WHEN the user switches to another tab, the run in the tab they leave SHALL pause and be kept.
 
 ### 2. Changes during a run
 
@@ -386,7 +393,7 @@ workbench/
 
 ### 6. Going back in time
 
-- 6.1 WHEN the marker is dragged, the groups and dots SHALL show what they showed at that moment.
+- 6.1 WHEN the marker is dragged, the groups and dots SHALL show the spikes of that moment.
 - 6.2 WHEN the user runs from an earlier moment, and no value was changed and no pulse was sent since then, the spikes SHALL be the same as before.
 - 6.3 Going back SHALL NOT change the drawing.
 - 6.4 WHEN the user runs from an earlier moment, the network SHALL use the values the drawing has now.
@@ -426,7 +433,7 @@ All of these run on Windows and Linux on GitHub, with no screen attached.
 
 | Test | Passes when |
 | --- | --- |
-| Same spikes | All four example files give the same spikes in the app as in the engine alone, at three speeds and with pauses in between |
+| Same spikes | All four example files give the same spikes in the app as in the engine alone, at three speeds and with pauses in between. pd14 runs at 2,000 cells here, since full size is too heavy for GitHub, and pair gets a steady push, since it has no input of its own |
 | Changes | Changing each allowed value during a run gives the same spikes as making the same change in the engine by hand |
 | Starting over | Each change that should start the run over does, and no other change does |
 | Going back | Random jumps back and forth, then running again, give the same spikes as one straight run |
@@ -437,19 +444,21 @@ All of these run on Windows and Linux on GitHub, with no screen attached.
 | Saving settings | Every setting is changed, saved, reopened and brought back from a checkpoint with the same value |
 | Saving the network | Runs with saving often, rarely and off, and with and without drawing, give the same spikes, and going back works in all of them |
 | Exporting | Both kinds of file, read back, match the engine’s own spikes exactly, for all groups, for some, and with old spikes dropped |
-| A pulse through the layers | Averaged over 20 pulses into the thalamus of `two-areas`, L4 fires first, then L2/3 and L5, each clearly above its usual rate |
+| A pulse through the layers | Averaged over 20 pulses, sent once its own stimulator is done, into the thalamus of `two-areas`, L4 fires first, then L2/3 and L5, each clearly above its usual rate |
 | Window keeps answering | It redraws at least 20 times a second while pd14 with 20,000 cells is built and run. I check full size separately, because it needs 6.2 GB of memory |
 | Random clicking | Random clicks, edits, runs and jumps in time never cause an error |
-| Pictures | A run of each example is drawn to images, and I look at each one |
+| Pictures | A run of each example, at the same sizes, is drawn to images, and I look at each one |
 
-**Why the pulse test averages.** I sent pulses into a 2,000-cell pd14 with a small thalamus, from 16 different starts. I call a pulse through when at least 30% of the cells in each of L4, L2/3 and L5 fire. One spike per thalamus cell got through in 4 of 16. Four quick spikes got through in 10 of 16. When it did, half of L4’s spikes had come by 3.6 ms after the pulse started, L2/3’s by 4.6 ms and L5’s by 5.7 ms. In two-areas itself, with 902 thalamus cells, four quick spikes got through in 8 of 12. With its present 50 thalamus cells, none of 12 did.
+**Why the pulse test averages.** I sent pulses into a 2,000-cell pd14 with a small thalamus, from 16 different starts. I call a pulse through when at least 30% of the cells in each of L4, L2/3 and L5 fire. One spike per thalamus cell got through in 4 of 16. Four quick spikes got through in 10 of 16. When it did, half of L4’s spikes had come by 3.6 ms after the pulse started, L2/3’s by 4.6 ms and L5’s by 5.7 ms. In two-areas itself, with 902 thalamus cells, four quick spikes got through in 12 of 20. With its present 50 thalamus cells, none of 12 did.
 
 So you will sometimes send a pulse and see it die out. That is how this network behaves, not a fault in the app. The likely reason is that a pulse landing just after a burst finds the inhibition still strong.
+
+`two-areas` also has a stimulator of its own, which drives the thalamus from 100 to 150 ms. At the starting speed, you will see the thalamus light up 10 seconds into the run without sending anything.
 
 ## Tasks
 
 1. The engine additions, then the switch **Calm small columns**, and check both against stage 2’s tests. *Requirement 7*
-2. The runner: build, run, pause, step, speed, start over and saving settings, with no window. *Requirements 1 and 8*
+2. The runner: build, run, pause, step, speed, start over, saving settings and your models folder, with no window. *Requirements 1 and 8*
 3. Changes during a run, pulses, and repeating a run. *Requirements 2 and 8*
 4. The run bar, the Run settings window, the calm sign, its note, and the glow, for groups and for boxes. *Requirements 3 and 7*
 5. The spike chart, rates, voltages and exporting. *Requirements 4 and 9*
