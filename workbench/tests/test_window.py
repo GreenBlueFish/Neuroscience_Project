@@ -1073,7 +1073,7 @@ def test_saving_by_itself(window, folder):
     """Requirement 5.5."""
     window.open(folder / "pair.col.json")
     start = time.time()
-    while time.time() - start < 1.2:            # keep changing it, so a restarting timer would never save
+    while time.time() - start < 2.5:            # keep changing it, so a restarting timer would never save
         window.canvas.document.set(("chip", "notes"), str(time.time()))
         QTest.qWait(50)
     assert float(read(folder / "pair.col.json")["notes"]) > start

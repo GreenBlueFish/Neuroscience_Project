@@ -67,6 +67,7 @@ struct Cells {
     std::vector<Channel> channels;
     std::vector<int> hold;              // refractory steps left
     std::vector<char> spiked;
+    std::vector<char> made;             // cells told to fire in the next step, or empty
     bool has_extra = false;
 
     int variables() const { return model->variables; }
@@ -187,7 +188,12 @@ struct Cells {
 
     // Part four: find spikes, reset those cells and start their refractory period.
     void find_spikes(std::vector<u32>& out) {
+        const std::size_t before = out.size();
         model->crossed(n, y.data(), spiked.data());
+        if (!made.empty()) {
+            for (std::size_t c = 0; c < n; ++c) spiked[c] |= made[c];
+            made.clear();
+        }
         const Row* wait = model->refractory();
         for (std::size_t c = 0; c < n; ++c) {
             if (hold[c]) { --hold[c]; spiked[c] = 0; }
@@ -195,7 +201,7 @@ struct Cells {
             out.push_back(u32(c));
             if (wait) hold[c] = int(std::floor((*wait)[c] / h + 0.5));
         }
-        if (!out.empty()) model->reset(n, y.data(), spiked.data());
+        if (out.size() > before) model->reset(n, y.data(), spiked.data());
     }
 };
 

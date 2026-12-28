@@ -20,6 +20,13 @@
       "type": "integer",
       "minimum": 1
     },
+    "full_n": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "calm": {
+      "type": "boolean"
+    },
     "defaults": {
       "type": "object",
       "additionalProperties": false,
@@ -4793,6 +4800,13 @@
           "n": {
             "type": "integer",
             "minimum": 1
+          },
+          "full_n": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "calm": {
+            "type": "boolean"
           },
           "array": {
             "type": "array",

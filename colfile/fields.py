@@ -451,12 +451,13 @@ LAYER = Object({
 }, need=("id",))
 
 CHIP_REF = Object({
-    "id": NAME, "use": TEXT, "n": COUNT, "array": List(COUNT, least=1),
+    "id": NAME, "use": TEXT, "n": COUNT, "full_n": COUNT, "calm": Flag(), "array": List(COUNT, least=1),
     "overrides": List(Object({"at": TEXT, "set": ANY}, need=("at", "set"))),
 }, need=("id", "use"))
 
 CHIP = Object({
     "format": ANY, "name": TEXT, "label": TEXT, "notes": TEXT, "n": COUNT,
+    "full_n": COUNT, "calm": Flag(),            # the size it stands for, and whether to make up for it
     "defaults": Object({"population": Partial(_population.without("id")),
                         "wire": Partial(_wire.without("id", "from", "to")),
                         "dendrite": Partial(DENDRITE)}),
@@ -472,7 +473,7 @@ CHIP = Object({
 OVERRIDE = {
     "populations": Partial(POPULATION.without("id")), "wires": Partial(WIRE.without("id")),
     "devices": Partial(DEVICE.any_kind.without("id", "kind")),
-    "chips": Partial(Object({"n": COUNT})), "layers": Partial(LAYER.without("id")),
+    "chips": Partial(Object({"n": COUNT, "full_n": COUNT, "calm": Flag()})), "layers": Partial(LAYER.without("id")),
 }
 
 # ---------------------------------------------------------------------------

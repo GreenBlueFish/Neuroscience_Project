@@ -39,6 +39,12 @@ save(chip, "examples/small.col.json")
 | `errors.py` | What a problem looks like |
 | `cli.py` | The `colfile` command |
 
+A small copy of a large column fires far too much, because each cell loses most of its inputs.
+Set `full_n` to the size it stands for and `calm` to true, and each cell gets as many inputs as at
+that size, by connecting to the same cells more than once. It is off unless you turn it on. A box
+that places a column can set both too, and `calm` on a drawing covers every column inside it that
+does not say otherwise. This also makes cells fire together too much, so trust larger columns more.
+
 After changing `fields.py`, run `python examples/make_examples.py` to update the schema.
 
 ## License

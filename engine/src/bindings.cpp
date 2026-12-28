@@ -83,9 +83,12 @@ struct Engine {
         return net.add(std::move(c));
     }
 
+    // Makes a wire. With `at`, it takes the place of that one, for new weights or delays.
     void add_wire(const std::string& rule, u64 key, double p, u64 count, std::array<u64, 4> ends, bool self,
                   double sign, u64 weight_key, Spread weight, u64 delay_key, Spread delay,
-                  std::vector<std::array<u64, 4>> origins, std::vector<std::array<u64, 4>> landings, bool wide) {
+                  std::vector<std::array<u64, 4>> origins, std::vector<std::array<u64, 4>> landings, bool wide,
+                  int at) {
+        const u32 reach = at < 0 ? 0 : wire(at).longest();
         Ends e{ends[0], ends[1], ends[2], ends[3], self};
         Synapses s = draw(rule, e, key, p, count);
         std::vector<double> w(s.source.size());
@@ -100,20 +103,23 @@ struct Engine {
         for (auto& l : landings) out.landings.push_back({l[0], int(l[1]), l[2], int(l[3])});
         out.sort(std::move(s.source), std::move(s.target), std::move(w), std::move(d), e.n_from,
                  wide || e.n_to > 0xFFFFFFFFull);
-        net.wires.push_back(std::move(out));
+        if (at < 0) { net.wires.push_back(std::move(out)); return; }
+        wire(at) = std::move(out);
+        net.rebuild_travelling(wire(at), reach);
     }
 
     void set_wire(int w, py::object weight, py::object delay) {
         Wire& out = wire(w);
         if (!weight.is_none()) out.weight = vec(weight.cast<Array<double>>());
         if (!delay.is_none()) {
+            const u32 reach = out.longest();
             std::vector<u64> source(out.weight.size()), target(out.weight.size());
             for (u64 s = 0; s + 1 < out.start.size(); ++s)
                 for (u64 k = out.start[s]; k < out.start[s + 1]; ++k) source[k] = s;
             for (u64 k = 0; k < target.size(); ++k) target[k] = out.target(k);
             out.sort(std::move(source), std::move(target), out.weight, vec(delay.cast<Array<u32>>()),
                      out.start.size() - 1, !out.target64.empty());
-            net.rebuild_travelling();
+            net.rebuild_travelling(out, reach);
         }
     }
 
@@ -152,9 +158,58 @@ PYBIND11_MODULE(_engine, m) {
             e.cells(p).start(e.net.h, solvers().at(solver)(), vec(y));
         })
         .def("largest_step", [](Engine& e, int p) { return e.cells(p).solver->largest_step(e.cells(p)); })
-        .def("add_wire", &Engine::add_wire)
+        .def("add_wire", &Engine::add_wire, py::call_guard<py::gil_scoped_release>())
         .def("add_input", &Engine::add_input)
-        .def("add_probe", [](Engine& e, int p, u64 cell) { e.net.probes.push_back({p, cell, {}}); })
+        .def("add_probe", [](Engine& e, int p, u64 cell) {
+            e.net.probes.push_back({p, cell, {}, e.net.now});
+            return e.net.probes.size() - 1;
+        })
+        .def("remove_probe", [](Engine& e, int i) { e.net.probes.at(i) = {-1, 0, {}, 0}; })
+        .def("fire", [](Engine& e, int p, std::vector<u64> cells) {
+            Cells& c = e.cells(p);
+            if (c.made.empty()) c.made.assign(c.n, 0);
+            for (u64 cell : cells) c.made.at(cell) = 1;
+        })
+        .def("stop_fire", [](Engine& e, int p) { e.cells(p).made.clear(); })
+        .def("forget", [](Engine& e, long long until, long long oldest) { e.net.forget(until, oldest); })
+        .def_property_readonly("kept_from", [](Engine& e) { return e.net.kept_from; })
+        .def("spikes_since", [](Engine& e, int p, long long step) {     // steps and cells, after that step
+            const auto& all = e.net.spikes.at(p);
+            const auto& until = e.net.spikes_until.at(p);
+            const long long first = e.net.kept_from;
+            step = std::min(std::max(step, first), e.net.now);
+            const u64 begin = until[step - first];
+            py::array_t<long long> steps(all.size() - begin), cells(all.size() - begin);
+            auto *s = steps.mutable_data(), *c = cells.mutable_data();
+            for (long long t = step + 1; t <= e.net.now; ++t)
+                for (u64 k = until[t - 1 - first]; k < until[t - first]; ++k) { *s++ = t; *c++ = all[k]; }
+            return py::make_tuple(steps, cells);
+        })
+        .def("outgoing", [](Engine& e, int w, u64 source) {
+            Wire& x = e.wire(w);
+            std::vector<u64> other;
+            for (u64 k = x.start.at(source); k < x.start.at(source + 1); ++k) other.push_back(x.target(k));
+            auto from = x.start[source], to = x.start[source + 1];
+            return py::make_tuple(arr(other), arr(Row(x.weight.begin() + from, x.weight.begin() + to)),
+                                  arr(std::vector<u32>(x.delay.begin() + from, x.delay.begin() + to)));
+        })
+        .def("incoming", [](Engine& e, int w, u64 target) {
+            std::vector<u64> other;
+            Row weight;
+            std::vector<u32> delay;
+            {
+                py::gil_scoped_release release;
+                Wire& x = e.wire(w);
+                for (u64 s = 0; s + 1 < x.start.size(); ++s)
+                    for (u64 k = x.start[s]; k < x.start[s + 1]; ++k)
+                        if (x.target(k) == target) {
+                            other.push_back(s);
+                            weight.push_back(x.weight[k]);
+                            delay.push_back(x.delay[k]);
+                        }
+            }
+            return py::make_tuple(arr(other), arr(weight), arr(delay));
+        })
         .def("run", [](Engine& e, long long steps) { e.net.run(steps); }, py::call_guard<py::gil_scoped_release>())
         .def_property_readonly("now", [](Engine& e) { return e.net.now; })
         .def("save", [](Engine& e) { return e.net.save(); })
@@ -179,8 +234,6 @@ PYBIND11_MODULE(_engine, m) {
             for (std::size_t k = 0; k < dendrite.size(); ++k) *into[k] = vec(dendrite[k]);
             c.refresh();
         })
-        .def("spikes", [](Engine& e, int p) { return arr(e.net.spikes.at(p)); })
-        .def("spikes_until", [](Engine& e, int p) { return arr(e.net.spikes_until.at(p)); })
         .def("wire", [](Engine& e, int w) {
             Wire& x = e.wire(w);
             std::vector<u64> target(x.weight.size());
@@ -194,9 +247,11 @@ PYBIND11_MODULE(_engine, m) {
                 if (x.target64.empty()) x.target32[k] = u32(target.data()[k]);
                 else x.target64[k] = target.data()[k];
             }
+            const u32 reach = x.longest();
             x.weight = vec(weight);
             x.delay = vec(delay);
-            e.net.rebuild_travelling();
+            x.most = x.delay.empty() ? 0 : *std::max_element(x.delay.begin(), x.delay.end());
+            e.net.rebuild_travelling(x, reach);
         })
         .def("input", [](Engine& e, int i) {
             Input& x = e.input(i);
@@ -238,5 +293,8 @@ PYBIND11_MODULE(_engine, m) {
             c.extra = extra;
             return py::make_tuple(kicks, steady);
         })
-        .def("probe", [](Engine& e, int i) { return arr(e.net.probes.at(i).record); });
+        .def("probe", [](Engine& e, int i) {
+            Probe& x = e.net.probes.at(i);
+            return py::make_tuple(x.from, arr(x.record));
+        });
 }

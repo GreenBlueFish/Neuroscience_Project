@@ -35,6 +35,9 @@ struct Wire {
     struct Travelling { u64 source; long long step; u64 next; };
     std::vector<Travelling> travelling;
 
+    u32 most = 0;                       // the longest delay, kept because the lists can be huge
+    u32 longest() const { return most; }
+
     u64 target(u64 k) const { return target64.empty() ? target32[k] : target64[k]; }
 
     // Each list is let go as soon as it is used, because they can be very large.
@@ -60,6 +63,7 @@ struct Wire {
         w = {};
         delay.resize(count);
         for (u64 k = 0; k < count; ++k) delay[k] = d[order[k]];
+        most = count ? *std::max_element(delay.begin(), delay.end()) : 0;
     }
 };
 
@@ -72,7 +76,8 @@ struct Input {
     Row size, weight, begin, end;       // size is spikes per step, or pA. begin and end are steps
 };
 
-struct Probe { int population; u64 cell; Row record; };
+// Listens to one cell. It has one row for each step after `from`. A population of -1 is taken away.
+struct Probe { int population; u64 cell; Row record; long long from; };
 
 // What a population's cells are doing, enough to carry on from exactly.
 struct State {
@@ -80,14 +85,16 @@ struct State {
     std::vector<Row> y;
     std::vector<std::vector<int>> hold;
     std::vector<std::vector<Channel>> channels;
+    std::vector<std::vector<Wire::Travelling>> travelling;      // for each wire
 };
 
 struct Network {
     double h;
     long long now = 0;                  // steps done
     std::vector<std::unique_ptr<Cells>> populations;
-    std::vector<std::vector<u32>> spikes;               // every spike of each population so far
-    std::vector<std::vector<u64>> spikes_until;         // how many there were after each step
+    std::vector<std::vector<u32>> spikes;               // every kept spike of each population
+    std::vector<std::vector<u64>> spikes_until;         // how many of those there were after each step
+    long long kept_from = 0;            // spikes up to this step are dropped. It is row 0 of spikes_until
     std::vector<Wire> wires;
     std::vector<Input> inputs;
     std::vector<Probe> probes;
@@ -97,7 +104,7 @@ struct Network {
     int add(std::unique_ptr<Cells> cells) {
         populations.push_back(std::move(cells));
         spikes.emplace_back();
-        spikes_until.push_back({0});
+        spikes_until.push_back(std::vector<u64>(now - kept_from + 1, 0));
         return int(populations.size()) - 1;
     }
 
@@ -116,6 +123,7 @@ struct Network {
         }
         for (Wire& wire : wires) send(wire, now);
         for (Probe& probe : probes) {
+            if (probe.population < 0) continue;
             Cells& cells = *populations[probe.population];
             for (int part = 0; part <= cells.pieces; ++part)
                 probe.record.push_back(cells.row(part ? cells.variables() + part - 1 : 0)[probe.cell]);
@@ -150,7 +158,7 @@ struct Network {
         for (const Origin& origin : wire.origins) {
             const auto& all = spikes[origin.population];
             const auto& until = spikes_until[origin.population];
-            for (u64 k = until[step - 1]; k < until[step]; ++k) {
+            for (u64 k = until[step - 1 - kept_from]; k < until[step - kept_from]; ++k) {
                 u64 cell = all[k];
                 if (cell < origin.first || cell >= origin.first + origin.count) continue;
                 u64 source = cell - origin.first + origin.shift;
@@ -160,21 +168,40 @@ struct Network {
         }
     }
 
-    // Works out again which spikes are on their way, from the spikes themselves.
-    void rebuild_travelling() {
-        for (Wire& wire : wires) {
-            wire.travelling.clear();
-            u32 longest = 0;
-            for (u32 d : wire.delay) longest = std::max(longest, d);
-            for (long long s = std::max(1LL, now - (long long)longest); s <= now; ++s) send(wire, s);
-            std::size_t kept = 0;
-            for (auto& spike : wire.travelling) {
-                const u64 last = wire.start[spike.source + 1];
-                while (spike.next < last && wire.delay[spike.next] < now - spike.step) ++spike.next;
-                if (spike.next < last) wire.travelling[kept++] = spike;
-            }
-            wire.travelling.resize(kept);
+    // Works out again which spikes of a wire are on their way, after its delays changed.
+    // `reach` was its longest delay. Any older spike had arrived everywhere and stays that way.
+    void rebuild_travelling(Wire& wire, u32 reach) {
+        wire.travelling.clear();
+        const long long back = std::min(reach, wire.longest());
+        for (long long s = std::max(kept_from + 1, now - back); s <= now; ++s) send(wire, s);
+        std::size_t kept = 0;
+        for (auto& spike : wire.travelling) {
+            const u64 last = wire.start[spike.source + 1];
+            while (spike.next < last && wire.delay[spike.next] < now - spike.step) ++spike.next;
+            if (spike.next < last) wire.travelling[kept++] = spike;
         }
+        wire.travelling.resize(kept);
+    }
+
+    // Drops spikes and voltages up to this step, but never any that a changed delay could need.
+    // `oldest` is the earliest step the network may still go back to, except for the start.
+    void forget(long long until, long long oldest) {
+        for (Wire& wire : wires) until = std::min(until, std::min(now, oldest) - (long long)wire.longest() - 1);
+        if (until <= kept_from) return;
+        for (std::size_t p = 0; p < populations.size(); ++p) {
+            auto& counts = spikes_until[p];
+            const u64 gone = counts[until - kept_from];
+            spikes[p].erase(spikes[p].begin(), spikes[p].begin() + gone);
+            counts.erase(counts.begin(), counts.begin() + (until - kept_from));
+            for (u64& count : counts) count -= gone;
+        }
+        for (Probe& probe : probes) {
+            if (probe.population < 0 || until <= probe.from) continue;
+            const long long width = 1 + populations[probe.population]->pieces;
+            probe.record.erase(probe.record.begin(), probe.record.begin() + (until - probe.from) * width);
+            probe.from = until;
+        }
+        kept_from = until;
     }
 
     void apply(Input& input) {
@@ -203,28 +230,38 @@ struct Network {
     }
 
     State save() const {
-        State out{now, {}, {}, {}};
+        State out{now, {}, {}, {}, {}};
         for (auto& cells : populations) {
             out.y.push_back(cells->y);
             out.hold.push_back(cells->hold);
             out.channels.push_back(cells->channels);
         }
+        for (auto& wire : wires) out.travelling.push_back(wire.travelling);
         return out;
     }
 
     void load(const State& state) {
         now = state.step;
+        if (now < kept_from) {          // from before everything that is kept, so begin again there
+            kept_from = now;
+            for (auto& all : spikes) all.clear();
+            for (auto& counts : spikes_until) counts.assign(1, 0);
+        }
         for (std::size_t p = 0; p < populations.size(); ++p) {
             Cells& cells = *populations[p];
             cells.y = state.y[p];
             cells.hold = state.hold[p];
             cells.channels = state.channels[p];
-            spikes_until[p].resize(now + 1);
-            spikes[p].resize(spikes_until[p][now]);
+            cells.made.clear();
+            spikes_until[p].resize(now - kept_from + 1);
+            spikes[p].resize(spikes_until[p][now - kept_from]);
         }
-        for (Probe& probe : probes)
-            probe.record.resize(now * (1 + populations[probe.population]->pieces));
-        rebuild_travelling();
+        for (Probe& probe : probes) {
+            if (probe.population < 0) continue;
+            if (now < probe.from) { probe.from = now; probe.record.clear(); }
+            probe.record.resize((now - probe.from) * (1 + populations[probe.population]->pieces));
+        }
+        for (std::size_t w = 0; w < wires.size(); ++w) wires[w].travelling = state.travelling[w];
     }
 };
 

@@ -37,6 +37,7 @@ class Population:
     dendrite: dict
     first_voltage: np.ndarray
     python: PythonModel | None = None
+    draw: object = None                 # (setting, value in the file) -> one value for each cell
     number: int = -1                    # its place in the C++ engine
 
     @property
@@ -53,6 +54,7 @@ class Wire:
     target: str
     number: int = -1
     inputs: list = field(default_factory=list)          # numbers, for a wire from a device
+    changed: bool = False               # some synapses were set by hand
 
 
 def as_spread(value, bounds):
@@ -112,30 +114,34 @@ def read_populations(flat, models):
         else:
             values, bounds = p["model"], F.MODEL.kinds[name].fields
 
-        def value(key, given, limits):
-            path, first = (p["path"], 0) if key in own else (p["group"], shift)
+        def one(key, given, limits, path=(p["path"], p["group"]), own=own, shift=shift, n=n):
+            path, first = (path[0], 0) if key in own else (path[1], shift)
             return draw(given, limits, seed, path, key, first, n)
 
+        def value(key, given, bounds=bounds, one=one):
+            if key in bounds:
+                return one(key, given, bounds[key])
+            if key == "coupling":
+                return None if given == "auto" else one(key, given, F.NOT_NEGATIVE)
+            return one(key, given, None if key in ("rest", "start_voltage") else F.DENDRITE.fields[key])
+
         names = python.defaults if python else F.MODEL_DEFAULTS[name]
-        settings = {key: value(key, values[key], bounds[key]) for key in names}
+        settings = {key: value(key, values[key]) for key in names}
         resting = settings[python.resting if python else F.RESTING[name]]
 
         def voltage(key, given):
-            return resting.copy() if given == "resting" else value(key, given, None)
+            return resting.copy() if given == "resting" else value(key, given)
 
         settings_d = {}
         if p["parts"] > 1:
             d = p["dendrite"]
-            for key in ("length", "diameter", "membrane_resistance", "inner_resistance",
-                        "membrane_capacitance"):
-                settings_d[key] = value(key, d[key], F.DENDRITE.fields[key])
+            settings_d = {key: value(key, d[key]) for key in ("length", "diameter", "membrane_resistance",
+                                                              "inner_resistance", "membrane_capacitance")}
             settings_d["rest"] = voltage("rest", d["rest"])
-            settings_d["coupling"] = None if d["coupling"] == "auto" else \
-                value("coupling", d["coupling"], F.NOT_NEGATIVE)
-        population = Population(p["path"], p["group"], p["start"], n, shift, p["parts"], name, p["solver"],
-                                1 if p["effect"] == "excites" else -1, p.get("reaches", []), bounds,
-                                settings, settings_d, voltage("start_voltage", p["start_voltage"]), python)
-        out.append(population)
+            settings_d["coupling"] = value("coupling", d["coupling"])
+        out.append(Population(p["path"], p["group"], p["start"], n, shift, p["parts"], name, p["solver"],
+                              1 if p["effect"] == "excites" else -1, p.get("reaches", []), bounds,
+                              settings, settings_d, voltage("start_voltage", p["start_voltage"]), python, value))
     return out
 
 
@@ -165,7 +171,7 @@ def part_for(site, population):
 class Plan:
     """Builds the C++ network and remembers what every path means."""
 
-    def __init__(self, flat, models):
+    def __init__(self, flat, models, progress=None):
         self.flat, self.seed, self.h = flat, flat["run"]["seed"], flat["run"]["step"]
         self._refuse_later_stages()
         self._check_memory()            # before anything large is made
@@ -179,11 +185,14 @@ class Plan:
         self.devices = {d["path"]: d for d in flat["devices"]}
         self.wires = {}
         self.probes = {}
+        self.flat_of = {item["path"]: item for kind in ("populations", "wires", "devices") for item in flat[kind]}
         self.input_count = self.wire_count = 0
         self.core = _engine.Engine(self.h)
         for p in self.populations:
             self._add_population(p)
-        for w in flat["wires"]:
+        for i, w in enumerate(flat["wires"]):
+            if progress:                # may raise, which stops the building
+                progress(i, len(flat["wires"]))
             try:
                 self._add_wire(w)
             except (ValueError, RuntimeError) as error:
@@ -217,7 +226,7 @@ class Plan:
                 total += 32 * cells[w["to"]]
                 continue
             a, b = cells[w["from"]], cells[w["to"]]
-            count = {"random": lambda: w["p"] * a * b, "random_multi": lambda: w["p"] * a * b,
+            count = {"random": lambda: w["p"] * a * b, "random_multi": lambda: synapse_count(w["p"], a, b, w.get("times", 1)),
                      "fixed_in": lambda: w["count"] * b, "fixed_out": lambda: w["count"] * a,
                      "one_to_one": lambda: a, "all": lambda: a * b}[w["cells"]]()
             total += 16 * count
@@ -277,44 +286,53 @@ class Plan:
         return [(p, p.start - first) for p in self.members[path]]
 
     def _add_wire(self, w):
-        path = w["path"]
-        record = Wire(path, w["from"], w["to"])
+        record = Wire(w["path"], w["from"], w["to"])
         if w["from"] in self.devices:
             self._add_input(w, self.devices[w["from"]], record)
         else:
-            (a, n_from), (b, n_to) = self.ends[w["from"]], self.ends[w["to"]]
-            rule = w["cells"]
-            count = synapse_count(w["p"], n_from, n_to) if rule == "random_multi" else w.get("count", 0)
-            origins = [(p.number, 0, p.cells, shift) for p, shift in self._landings(w["from"])]
-            landings = [(shift + p.cells, p.number, 0, self._channel(p, w)[1])
-                        for p, shift in self._landings(w["to"])]
             record.number, self.wire_count = self.wire_count, self.wire_count + 1
-            self.core.add_wire(
-                rule, make_seed(self.seed, path, "cells"), w.get("p", 0), count, (a, n_from, b, n_to),
-                w["self"], self.members[w["from"]][0].sign,
-                make_seed(self.seed, path, "weight"), as_spread(w["weight"], F.NOT_NEGATIVE),
-                make_seed(self.seed, path, "delay"), as_spread(w["delay"], None), origins, landings, False)
-        self.wires[path] = record
+            self.draw_wire(w)
+        self.wires[w["path"]] = record
+
+    def draw_wire(self, w, at=-1):
+        """Make the synapses of a wire. With `at`, they replace the ones of that wire."""
+        path, rule = w["path"], w["cells"]
+        (a, n_from), (b, n_to) = self.ends[w["from"]], self.ends[w["to"]]
+        count = synapse_count(w["p"], n_from, n_to, w.get("times", 1)) if rule == "random_multi" \
+            else w.get("count", 0)
+        origins = [(p.number, 0, p.cells, shift) for p, shift in self._landings(w["from"])]
+        landings = [(shift + p.cells, p.number, 0, self._channel(p, w)[1])
+                    for p, shift in self._landings(w["to"])]
+        self.core.add_wire(
+            rule, make_seed(self.seed, path, "cells"), w.get("p", 0), count, (a, n_from, b, n_to),
+            w["self"], self.members[w["from"]][0].sign,
+            make_seed(self.seed, path, "weight"), as_spread(w["weight"], F.NOT_NEGATIVE),
+            make_seed(self.seed, path, "delay"), as_spread(w["delay"], None), origins, landings, False, at)
+
+    def input_sizes(self, w, device, p, shift):
+        """What each cell gets from a device: the size of the input and its weight."""
+        path, kind, weight = w["path"], device["kind"], w["weight"]
+        name, size, times = "size", device.get("size"), 1
+        if kind == "background":
+            name, size, times = "rate", device["rate"], device["inputs"]
+            if F.is_spread(weight) and times:
+                # Each input has its own weight, so a cell feels the average of them all.
+                weight = weight | {"variance": weight["variance"] / times}
+        spikes = kind == "background" or device["pattern"] == "spikes"
+        sizes = draw(size, F.NOT_NEGATIVE if spikes else None, self.seed, path, name, shift, p.cells)
+        if spikes:
+            sizes = sizes * times * self.h / 1000           # Hz to spikes per step
+        return sizes, draw(weight, F.NOT_NEGATIVE, self.seed, path, "weight", shift, p.cells)
 
     def _add_input(self, w, device, record):
         path, kind = w["path"], device["kind"]
-        if kind == "background":
-            size, limits, begin, length = device["rate"], F.NOT_NEGATIVE, 0, math.inf
-            pattern, times = "spikes", device["inputs"]
-        else:
-            pattern, times = device["pattern"], 1
-            size, begin, length = device["size"], device["start"], device["length"]
-            limits = F.NOT_NEGATIVE if pattern == "spikes" else None
-        weight = w["weight"]
-        if kind == "background" and F.is_spread(weight) and times:
-            # Each input has its own weight, so a cell feels the average of them all.
-            weight = weight | {"variance": weight["variance"] / times}
+        begin, length, pattern, times = 0, math.inf, "spikes", device.get("inputs", 1)
+        if kind != "background":
+            begin, length, pattern = device["start"], device["length"], device["pattern"]
         for p, shift in self._landings(w["to"]):
             def value(given, bounds, name):
                 return draw(given, bounds, self.seed, path, name, shift, p.cells)
-            sizes = value(size, limits, "rate" if kind == "background" else "size")
-            if pattern == "spikes":
-                sizes = sizes * times * self.h / 1000           # Hz to spikes per step
+            sizes, weights = self.input_sizes(w, device, p, shift)
             delay = np.maximum(1, np.floor(value(w["delay"], None, "delay") / self.h + 0.5))
             begins = np.floor(value(begin, F.NOT_NEGATIVE, "start") / self.h + 0.5) + delay
             lasts = np.full(p.cells, math.inf) if length == math.inf else \
@@ -324,8 +342,15 @@ class Plan:
             self.input_count += 1
             self.core.add_input(
                 {"spikes": 0, "current": 1, "pulse": 2}[pattern], p.number, part, channel, 0, p.cells, shift,
-                self.spike_keys(path, sizes), sizes, value(weight, F.NOT_NEGATIVE, "weight"),
-                begins, begins + lasts)
+                self.spike_keys(path, sizes), sizes, weights, begins, begins + lasts)
+
+    def resize_inputs(self, wire):
+        """Draw the sizes and weights of a device's wire again, after a change."""
+        w = self.flat_of[wire.path]
+        for i, p, _ in wire.inputs:
+            shift = p.start - self.ends[wire.target][0]
+            sizes, weights = self.input_sizes(w, self.devices[wire.source], p, shift)
+            self.core.set_input(i, self.spike_keys(wire.path, sizes), sizes, weights)
 
     def spike_keys(self, path, sizes):
         draws = max(1, math.ceil(sizes.max(initial=0) / LARGEST_MEAN))
@@ -335,8 +360,7 @@ class Plan:
         cell = d["cell"]
         for p, shift in self._landings(d["on"]):
             if shift <= cell < shift + p.cells:
-                self.probes[d["path"]] = (len(self.probes), p)
-                self.core.add_probe(p.number, cell - shift)
+                self.probes[d["path"]] = (self.core.add_probe(p.number, cell - shift), p)
 
 
 def available_memory():

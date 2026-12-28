@@ -37,9 +37,9 @@ def split_sizes(n, shares, minimum=1):
     return sizes
 
 
-def synapse_count(p, n_from, n_to):
-    """Total synapses that the `random_multi` rule makes."""
+def synapse_count(p, n_from, n_to, times=1):
+    """Total synapses that the `random_multi` rule makes. A calmed column makes `times` as many."""
     pairs = n_from * n_to
     if pairs <= 1:
         return 0
-    return round(math.log1p(-p) / math.log1p(-1 / pairs))
+    return round(times * (math.log1p(-p) / math.log1p(-1 / pairs)))

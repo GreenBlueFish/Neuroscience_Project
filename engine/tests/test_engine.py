@@ -355,7 +355,7 @@ def test_wide_targets_give_the_same_network():
         core.add_population(5, "lif", 1, 5, v, [], 0)
         channel = core.channel(0, 0, False, 0.5)
         core.add_wire("random", 7, 0.5, 0, (0, 5, 0, 5), False, 1, 8, s, 9, s, [(0, 0, 5, 0)],
-                      [(5, 0, 0, channel)], wide)
+                      [(5, 0, 0, channel)], wide, -1)
         core.start(0, "exact", np.full((1, 5), -40.0))
         core.run(50)
         return core.values(0), core.wire(0)

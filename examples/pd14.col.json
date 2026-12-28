@@ -4,6 +4,7 @@
   "label": "Potjans and Diesmann column",
   "notes": "Estimates: E_leak, start voltages, all dendrite settings, the L2 to L3 ratio of 1 to 2, p for lateral_in and top_down_in, and every spread whose source says estimate. The rest is from the paper.",
   "n": 77169,
+  "full_n": 77169,
   "defaults": {
     "population": {
       "model": {

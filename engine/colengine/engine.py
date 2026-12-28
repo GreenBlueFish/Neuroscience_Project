@@ -1,5 +1,6 @@
 """The class you use: step, run, look inside, change values and go back."""
 
+import copy
 import math
 from difflib import get_close_matches
 
@@ -8,27 +9,42 @@ import numpy as np
 from colfile import flatten
 from colfile import fields as F
 
+from .compare import compare
 from .plan import Plan, dendrite_rows
+
+TIDY_EVERY = 1000                       # steps between dropping old spikes
 
 
 class Engine:
     """A running network.
 
     chip: a path to a .col.json file. To run edits that are not saved, give the path they
-    belong to and pass the edited chip as `unsaved`.
+    belong to and pass the edited chip as `unsaved`. A flat network from colfile works too.
     models: neuron models written in Python, as {"name": Class}, for `plugin:name`.
     save_every, keep: how often a state is saved for going back, and for how long, in ms.
+    With save_every=None nothing is saved, and going back replays from the start.
+    keep_spikes: how many ms of spikes and probe voltages to keep. None keeps them all.
+    progress: called as progress(wires made, wires in all) while building. If it raises, the
+    building stops.
     """
 
-    def __init__(self, chip, unsaved=None, models=None, save_every=10, keep=1000):
-        self._plan = Plan(flatten(chip, unsaved), models or {})
+    def __init__(self, chip, unsaved=None, models=None, save_every=10, keep=1000, keep_spikes=None,
+                 progress=None):
+        self._plan = Plan(read_flat(chip, unsaved), models or {}, progress)
         self._core = self._plan.core
         self.h = self._plan.h
-        self.edits = []                 # every change made with set, oldest first
+        self.edits = []                 # every change made, oldest first
         self._undo = []
-        self._save_every = max(1, self._steps(save_every))
-        self._keep = self._steps(keep)
         self._states = {0: self._core.save()}
+        self.saving(save_every, keep, keep_spikes)
+
+    def saving(self, every, keep=1000, spikes=None):
+        """Change how states are saved and how long spikes are kept, all in ms. It changes no spike."""
+        self._save_every = max(1, self._steps(every)) if every else None
+        if not every:
+            self._states = {0: self._states[0]}
+        self._keep = self._steps(keep)
+        self._keep_spikes = None if spikes is None else max(0, self._steps(spikes))
 
     # -- time ------------------------------------------------------------------
 
@@ -42,15 +58,18 @@ class Engine:
 
     def step(self, steps=1):
         """Move forward by whole time steps."""
-        end = self._core.now + steps
-        while self._core.now < end:
-            now = self._core.now
-            pause = min(end, (now // self._save_every + 1) * self._save_every)
-            self._core.run(pause - now)
-            if pause % self._save_every == 0:
-                self._states[pause] = self._core.save()
-                old = pause - self._keep - self._save_every
-                self._states.pop(old if old > 0 else None, None)
+        core, end = self._core, self._core.now + steps
+        while core.now < end:
+            stops = [end] + [(core.now // every + 1) * every for every in
+                             (self._save_every, TIDY_EVERY if self._keep_spikes is not None else None) if every]
+            core.run(min(stops) - core.now)
+            now, every = core.now, self._save_every
+            if every and now % every == 0:
+                self._states[now] = core.save()
+                for step in [s for s in self._states if 0 < s <= now - self._keep - every]:
+                    del self._states[step]
+            if self._keep_spikes is not None and now % TIDY_EVERY == 0:
+                core.forget(now - self._keep_spikes, min([step for step in self._states if step] or [now]))
 
     def run(self, ms):
         """Move forward by this many ms, rounded to whole steps."""
@@ -77,7 +96,57 @@ class Engine:
             if edit["step"] < self._core.now:
                 raise ValueError(f"An edit at {edit['step'] * self.h:g} ms is already in the past.")
             self.step(edit["step"] - self._core.now)
-            self[edit["path"]].set(cells=edit["cells"], **edit["values"])
+            what = self[edit["path"]]
+            if edit.get("fire"):
+                what.fire(edit["cells"])
+            elif edit.get("file"):
+                what._change(edit["values"], edit.get("own"))
+            else:
+                what.set(cells=edit["cells"], **edit["values"])
+
+    # -- following the file -------------------------------------------------------
+
+    def update(self, chip, unsaved=None):
+        """Take over what changed in the chip, as if the network had been built with it.
+
+        Returns None when it did. When something needs a new network, it changes nothing and
+        returns what that was, in words. Settings with a spread give each cell the value that a
+        fresh network would. Probes and recorders come and go without touching the run.
+        """
+        jobs, probes, reason = compare(self._plan, read_flat(chip, unsaved))
+        if reason:
+            return reason
+        done = len(self.edits)
+        try:
+            for path, values, own in jobs:
+                self[path]._change(values, own)
+        except ValueError as error:     # the numerical method cannot do it, but another one may
+            while len(self.edits) > done:
+                self.edits.pop()
+                self._undo.pop()()
+            return str(error)
+        for old, new in probes:
+            self._swap_listener(old, new)
+        return None
+
+    def _swap_listener(self, old, new):
+        plan = self._plan
+        if old:
+            plan.devices.pop(old["path"])
+            plan.flat["devices"].remove(plan.flat_of.pop(old["path"]))
+            if old["path"] in plan.probes:
+                self._core.remove_probe(plan.probes.pop(old["path"])[0])
+        if new:
+            plan.devices[new["path"]] = plan.flat_of[new["path"]] = new
+            plan.flat["devices"].append(new)
+            if new["kind"] == "probe":
+                plan._add_probe(new)
+
+    def add_probe(self, path, on, cell=0):
+        """Listen to one more cell from now on. The run does not notice."""
+        self._swap_listener(self._plan.devices.get(path),
+                            {"path": path, "kind": "probe", "on": self[on].path, "cell": cell})
+        return self[path]
 
     # -- looking inside --------------------------------------------------------
 
@@ -100,15 +169,28 @@ class Engine:
 
     @property
     def spikes(self):
-        """Every spike so far, as {population: (times in ms, cells)}."""
-        return {group["path"]: self[group["path"]].spikes for group in self._plan.flat["groups"]}
+        """Every spike that is kept, as {population: (times in ms, cells)}."""
+        return self.recent(0)
 
-    def _log(self, path, cells, values, undo):
+    def recent(self, since):
+        """The spikes after this moment in ms, as {population: (times in ms, cells)}."""
+        return {group["path"]: self[group["path"]].recent(since) for group in self._plan.flat["groups"]}
+
+    @property
+    def kept_from(self):
+        """Spikes up to this moment, in ms, have been dropped."""
+        return round(self._core.kept_from * self.h, 9)
+
+    def _log(self, path, cells, values, undo, **more):
         plain = {key: value.tolist() if isinstance(value, np.ndarray) else value
                  for key, value in values.items()}
         cells = None if cells is None else np.atleast_1d(cells).tolist()
-        self.edits.append({"step": self._core.now, "path": path, "cells": cells, "values": plain})
+        self.edits.append({"step": self._core.now, "path": path, "cells": cells, "values": plain} | more)
         self._undo.append(undo)
+
+
+def read_flat(chip, unsaved=None):
+    return copy.deepcopy(chip) if isinstance(chip, dict) else flatten(chip, unsaved)
 
 
 def check_values(name, bounds, values):
@@ -173,31 +255,115 @@ class PopulationView:
 
     @property
     def spikes(self):
-        """Every spike so far, as (times in ms, cells), in order of time."""
-        core, steps, cells = self._net._core, [], []
-        for p, shift in self._landings:
-            counts = np.diff(core.spikes_until(p.number).astype(np.int64))
-            steps.append(np.repeat(np.arange(1, len(counts) + 1), counts))
-            cells.append(core.spikes(p.number).astype(np.int64) + shift)
-        steps, cells = np.concatenate(steps), np.concatenate(cells)
+        """Every spike that is kept, as (times in ms, cells), in order of time."""
+        return self.recent(0)
+
+    def recent(self, since):
+        """The spikes after this moment in ms, as (times in ms, cells)."""
+        steps, cells = self._since(self._net._steps(since))
+        return np.round(steps * self._net.h, 9), cells
+
+    def _since(self, step):
+        found = [(self._net._core.spikes_since(p.number, step), shift) for p, shift in self._landings]
+        if len(found) == 1:
+            (steps, cells), shift = found[0]
+            return steps, cells + shift
+        steps = np.concatenate([steps for (steps, _), _ in found])
+        cells = np.concatenate([cells + shift for (_, cells), shift in found])
         order = np.lexsort((cells, steps))
-        return np.round(steps[order] * self._net.h, 9), cells[order]
+        return steps[order], cells[order]
 
     @property
     def spiked(self):
         """Which cells spiked in the last step."""
         out = np.zeros(self.cells, bool)
-        times, cells = self.spikes
-        out[cells[times == self._net.time]] = self._net._core.now > 0
+        out[self._since(self._net._core.now - 1)[1]] = True
         return out
 
     def rate(self, window=10):
-        """Spikes per second per cell, as (window start times in ms, rates)."""
-        width = max(1, self._net._steps(window))
-        steps = np.rint(self.spikes[0] / self._net.h).astype(int) - 1
-        counts = np.bincount(steps // width, minlength=math.ceil(self._net._core.now / width))
-        lengths = np.minimum(width, self._net._core.now - np.arange(len(counts)) * width)
-        return np.arange(len(counts)) * width * self._net.h, counts / (lengths * self._net.h / 1000 * self.cells)
+        """Spikes per second per cell, as (window start times in ms, rates).
+
+        Windows count from 0 ms. Ones whose spikes were dropped are left out.
+        """
+        net, width = self._net, max(1, self._net._steps(window))
+        now, first = net._core.now, math.ceil(net._core.kept_from / width)
+        counts = np.bincount((self._since(first * width)[0] - 1) // width - first,
+                             minlength=max(0, math.ceil(now / width) - first))
+        starts = (first + np.arange(len(counts))) * width
+        lengths = np.minimum(width, now - starts)
+        return starts * net.h, counts / (lengths * net.h / 1000 * self.cells)
+
+    def partners(self, cell, incoming=False):
+        """What one cell connects to, or with `incoming`, what connects to it.
+
+        A list with one entry for each wire: its name, the population at the other end, and for
+        every synapse the cell there, the weight in pA and the delay in ms.
+        """
+        plan, core = self._net._plan, self._net._core
+        if not 0 <= cell < self.cells:
+            raise IndexError(f"{self.path} has cells 0 to {self.cells - 1}.")
+        place, out = plan.ends[self.path][0] + cell, []
+        for wire in plan.wires.values():
+            if wire.number < 0:
+                continue
+            here, there = (wire.target, wire.source) if incoming else (wire.source, wire.target)
+            start, size = plan.ends[here]
+            if not start <= place < start + size:
+                continue
+            cells, weight, delay = (core.incoming if incoming else core.outgoing)(wire.number, place - start)
+            if len(cells):
+                group = plan.members[there][0].group
+                out.append({"wire": wire.path, "population": group,
+                            "cells": cells.astype(np.int64) + plan.ends[there][0] - plan.ends[group][0],
+                            "weight": weight, "delay": delay * self._net.h})
+        return out
+
+    def fire(self, cells=None):
+        """Make cells fire in the next step, except those still resting after their last spike."""
+        chosen = np.arange(self.cells) if cells is None else np.atleast_1d(np.asarray(cells, int))
+        if chosen.size and (chosen.min() < 0 or chosen.max() >= self.cells):
+            raise IndexError(f"{self.path} has cells 0 to {self.cells - 1}.")
+        core = self._net._core
+        for p, shift in self._landings:
+            core.fire(p.number, chosen[(chosen >= shift) & (chosen < shift + p.cells)] - shift)
+        self._net._log(self.path, cells, {}, lambda: [core.stop_fire(p.number) for p in self._members], fire=True)
+
+    def _change(self, values, own=None):
+        """Give settings new values from the file, drawn as a fresh network would."""
+        [p] = self._members
+        flat, before = self._net._plan.flat_of[p.path], (p, dict(p.settings), dict(p.dendrite), None)
+        old = {key: copy.deepcopy(flat.get(key)) for key in ("model", "dendrite", "start_voltage")}
+        old_own = list(flat.get("own_seeds", []))
+        if own is not None:
+            flat["own_seeds"][:] = own  # in place, because the drawing reads this list
+        rest = p.python.resting if p.python else F.RESTING[p.model]
+        linked = flat["start_voltage"] == old["model"].get(rest, "resting")
+        for name, value in values.items():
+            if name in p.settings:
+                p.settings[name] = p.draw(name, value)
+                flat["model"][name] = value
+            else:
+                p.dendrite[name] = p.settings[rest].copy() if value == "resting" else p.draw(name, value)
+                flat["dendrite"][name] = value
+        if rest in values:
+            if linked:
+                flat["start_voltage"] = "resting" if F.is_spread(values[rest]) else values[rest]
+            if p.parts > 1 and flat["dendrite"]["rest"] == "resting":
+                p.dendrite["rest"] = p.settings[rest].copy()
+
+        def undo():
+            for key, value in old.items():
+                if value is not None:
+                    flat[key] = value
+            if own is not None:
+                flat["own_seeds"][:] = old_own
+            self._restore([before])
+        try:
+            self._send(p)
+        except ValueError:
+            undo()
+            raise
+        self._net._log(self.path, None, values, undo, file=True, **({} if own is None else {"own": list(own)}))
 
     def set(self, cells=None, **values):
         """Change voltages or settings now, for all cells or the ones in `cells`."""
@@ -316,9 +482,42 @@ class WireView:
             undo = lambda: self._write(old)
         else:                           # keep the order too, for pairs that are there twice
             _, *before = core.wire(number)
-            undo = lambda: core.restore_wire(number, *before)
+            changed, self._wire.changed = self._wire.changed, True
+
+            def undo():
+                core.restore_wire(number, *before)
+                self._wire.changed = changed
         self._write(new)
         self._net._log(self.path, cells, values, undo)
+
+    def _change(self, values, _=None):
+        """Give the wire a new weight or delay from the file, drawn as a fresh network would."""
+        core, plan, wire = self._net._core, self._net._plan, self._wire
+        flat, number, changed = plan.flat_of[self.path], wire.number, wire.changed
+        old = {name: flat[name] for name in values}
+        if self._device:
+            inputs = [(i, *core.input(i)[:2]) for i, _, _ in wire.inputs]
+
+            def undo():
+                flat.update(old)
+                for i, size, weight in inputs:
+                    core.set_input(i, plan.spike_keys(self.path, size), size, weight)
+            flat.update(values)
+            plan.resize_inputs(wire)
+        else:
+            before = core.wire(number)[1:] if changed else None
+
+            def undo():
+                flat.update(old)
+                if before:
+                    core.restore_wire(number, *before)
+                else:                   # drawing them again is lighter than keeping them
+                    plan.draw_wire(flat, number)
+                wire.changed = changed
+            flat.update(values)
+            plan.draw_wire(flat, number)
+            wire.changed = False
+        self._net._log(self.path, None, values, undo, file=True)
 
     def _write(self, new):
         core = self._net._core
@@ -372,12 +571,13 @@ class DeviceView:
         """What a probe saw, as steps by parts in mV, with the soma first."""
         self._need("probe")
         number, p = self._net._plan.probes[self.path]
-        return self._net._core.probe(number).reshape(-1, p.parts)
+        return self._net._core.probe(number)[1].reshape(-1, p.parts)
 
     @property
     def times(self):
         self._need("probe")
-        return np.round(np.arange(1, self._net._core.now + 1) * self._net.h, 9)
+        start = self._net._core.probe(self._net._plan.probes[self.path][0])[0]
+        return np.round(np.arange(start + 1, self._net._core.now + 1) * self._net.h, 9)
 
     def set(self, cells=None, **values):
         """Change `rate` of background, or `size` of a stimulator, for every target cell."""
@@ -401,6 +601,22 @@ class DeviceView:
             for path, i, size in old:
                 self._write(path, i, size, core.input(i)[1])
         self._net._log(self.path, None, values, undo)
+
+    def _change(self, values, _=None):
+        """Give the device a new rate or size from the file, drawn as a fresh network would."""
+        plan, core, flat = self._net._plan, self._net._core, self._device
+        old = {name: flat[name] for name in values}
+        wires = [wire for wire in plan.wires.values() if wire.source == self.path]
+        inputs = [(wire.path, i, *core.input(i)[:2]) for wire in wires for i, _, _ in wire.inputs]
+
+        def undo():
+            flat.update(old)
+            for path, i, size, weight in inputs:
+                self._write(path, i, size, weight)
+        flat.update(values)
+        for wire in wires:
+            plan.resize_inputs(wire)
+        self._net._log(self.path, None, values, undo, file=True)
 
     def _write(self, path, i, size, weight):
         self._net._core.set_input(i, self._net._plan.spike_keys(path, size), size, weight)

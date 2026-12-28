@@ -54,7 +54,7 @@ jobs:
       - run: python -m pytest -q -s engine/tests/test_brian2.py
       - run: python -c "import brian2"
 
-  # A tag such as engine-v0.1.0 puts the packages on the releases page.
+  # A tag such as engine-v0.2.0 puts the packages on the releases page.
   release:
     if: startsWith(github.ref, 'refs/tags/engine-v')
     needs: [packages, brian2]

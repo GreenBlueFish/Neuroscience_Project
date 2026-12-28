@@ -10,7 +10,7 @@ your system from the [latest release](https://github.com/GreenBlueFish/Neuroscie
 
 ```
 python -m pip install -e .
-python -m pip install colengine --no-index --no-deps --find-links https://github.com/GreenBlueFish/Neuroscience_Project/releases/expanded_assets/engine-v0.1.0
+python -m pip install colengine --no-index --no-deps --find-links https://github.com/GreenBlueFish/Neuroscience_Project/releases/expanded_assets/engine-v0.2.0
 python -m pip install numpy
 ```
 
@@ -51,6 +51,38 @@ print(net.time, exc.threshold[0], net.edits)
 ```
 
 `net.paths` lists every name. A wrong name or setting suggests the closest one.
+
+## While it runs
+
+Keep the network going and reach in without starting over:
+
+```python
+exc.fire([0, 1, 2])                     # these cells fire in the next step
+net.step()
+print(net.recent(net.time - 5)["L5.exc"])       # only the spikes of the last 5 ms
+print(exc.partners(0))                  # everything one cell connects to
+print(exc.partners(0, incoming=True))   # and everything that connects to it
+watch = net.add_probe("watch", "L5.pv", cell=2)
+net.run(10)
+print(watch.times[0], watch.v[-1])      # it listens from the moment you add it
+```
+
+After editing the chip, hand it over. Every cell gets the value it would have in a new network:
+
+```python
+chip["devices"][0]["size"] = 500
+print(net.update("examples/pair.col.json", chip))       # None, so the run goes on
+chip["n"] += 1
+print(net.update("examples/pair.col.json", chip))       # says what needs a new network
+```
+
+Every change and every pulse is in `net.edits`. Build the same network again and call
+`play(edits)` to repeat a run exactly.
+
+For long runs, `net.saving(None, spikes=100)` stops saving states and keeps only about the last
+100 ms of spikes. It changes no spike, and `back` still works by running again from the start.
+`Engine(..., progress=function)` tells you how far the building is, and stops when the function
+raises an error. Use one network from one thread at a time.
 
 ## Your own neuron model
 

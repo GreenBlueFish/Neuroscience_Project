@@ -68,6 +68,7 @@ def pd14():
                  "1 to 2, p for lateral_in and top_down_in, and every spread whose source says "
                  "estimate. The rest is from the paper.",
         "n": 77169,
+        "full_n": 77169,
         "defaults": {
             "population": {
                 "model": {"name": "lif", "C": 250, "tau_m": 10, "E_leak": -65, "threshold": -50,

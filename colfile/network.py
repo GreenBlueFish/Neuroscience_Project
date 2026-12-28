@@ -75,6 +75,8 @@ class Node:
     population_defaults: dict
     wire_defaults: dict
     log: Log
+    full_n: object = None       # the size this column stands for
+    calm: object = False        # give each cell as many inputs as at that size
     children: dict = field(default_factory=dict)
     populations: dict = field(default_factory=dict)
     layers: dict = field(default_factory=dict)
@@ -93,6 +95,7 @@ class Population:
     settings: dict
     cells: int | None = None
     start: int = 0
+    times: float = 1            # how many times over its cells connect, in a calmed column
     parts: list = field(default_factory=list)       # one Part for each sublayer when apart
 
 
@@ -228,10 +231,13 @@ class Network:
             above = parent or Node("", file, None, None, [], F.POPULATION_DEFAULTS, F.WIRE_DEFAULTS, log)
             own = file.chip.get("defaults", {})
             own = {} if own is BAD else {k: v for k, v in own.items() if v is not BAD}
-            node = Node(path, file, parent, (ref or {}).get("n", file.chip.get("n")), overrides,
+            # A box decides for itself first, then the column's own file, then what is around it.
+            said = {"calm": parent.calm if parent else False} | file.chip | (ref or {})
+            node = Node(path, file, parent, said.get("n"), overrides,
                         merge(merge(above.population_defaults, {"dendrite": own.get("dendrite", {})}),
                               own.get("population", {})),
-                        merge(above.wire_defaults, own.get("wire", {})), log)
+                        merge(above.wire_defaults, own.get("wire", {})), log,
+                        said.get("full_n"), said["calm"])
             self.nodes.append(node)
             if parent:
                 parent.children[path.rpartition("/")[2]] = node
@@ -329,10 +335,26 @@ class Network:
             elif shares and node.n is not BAD and BAD not in sizes:
                 for population, cells in zip(shares, split_sizes(node.n, sizes)):
                     population.cells = cells
+            self._calm(node, shares)
             for name, population in node.populations.items():
                 population.start = start
                 start += population.cells or 0
                 self._divide_cells(node, name, population)
+
+    @staticmethod
+    def _calm(node, shares):
+        """In a calmed column, find how many times over each cell connects.
+
+        Only groups that shrink with the column count. Those are the ones with a share, or when
+        there are none, every group outside the thalamus.
+        """
+        if node.calm is not True or node.full_n in (None, BAD) or node.n is BAD:
+            return
+        small = shares or [p for p in node.populations.values() if p.layer != "thalamus"]
+        size = node.n if shares else sum(p.cells or 0 for p in small)
+        if size and size < node.full_n:
+            for population in small:
+                population.times = node.full_n / size
 
     def _read_population(self, node, name, item):
         where, log = f"populations/{name}", node.log
@@ -729,6 +751,11 @@ class Network:
             wire["p"] = wire.get("p", 0) * scale
             if wire["p"] > 1:
                 log("E21", f"{where}/p_scale", "This pushes p above 1 on at least one landing.")
+        if source.population and source.population.times > 1:
+            if wire["cells"] == "random_multi":
+                wire["times"] = source.population.times
+            elif wire["cells"] == "random" and wire.get("p", BAD) is not BAD:
+                wire["p"] = min(1, wire["p"] * source.population.times)     # one per pair at most
         self._check_delay(node, wire, f"{where}/delay")
         if not landing:
             self._check_site(node, wire["site"], target.population, part, f"{where}/site")
@@ -819,6 +846,8 @@ class Network:
         for node in self.nodes:
             for population in node.populations.values():
                 place = {"path": population.path, "start": population.start, "cells": population.cells}
+                if population.times > 1:
+                    place["times"] = population.times
                 groups.append(place)
                 for part in population.parts:
                     populations.append(_flat_population(

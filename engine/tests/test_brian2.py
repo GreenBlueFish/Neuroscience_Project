@@ -39,7 +39,8 @@ def mixed():
                                               pattern="pulse", synapse=synapse)])
 
 
-@pytest.mark.parametrize("name, data", [("lif", pair()), ("izhikevich", pair("izhikevich")), ("mixed", mixed())])
+@pytest.mark.parametrize("name, data", [("lif", pair()), ("izhikevich", pair("izhikevich")), ("mixed", mixed()),
+                                        ("calm", pair(full_n=300, calm=True))])
 def test_every_spike_in_the_first_100_ms(name, data, tmp_path):
     net = run(data)
     export_brian2(net, tmp_path / name, MS)
