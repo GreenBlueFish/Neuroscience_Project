@@ -465,9 +465,9 @@ def test_checkpoints(folder):
 def test_stopped_without_warning(folder):
     """The app is killed in the middle of saving, over and over. The file always opens."""
     code = ("import sys\nfrom workbench.document import Document\nd = Document.open(sys.argv[1])\n"
-            "print('go', flush=True)\n"
             "for i in range(10**9):\n    d.move({'L5.exc': (i % 500, 360)})\n"
-            "    d.set(('chip', 'notes'), str(i))\n    d.save()\n")
+            "    d.set(('chip', 'notes'), str(i))\n    d.save()\n"
+            "    if not i:\n        print('go', flush=True)\n")             # killed only after the first save
     path = folder / "pair.col.json"
     for i in range(6):
         run = subprocess.Popen([sys.executable, "-c", code, str(path)], stdout=subprocess.PIPE, cwd=ROOT)
