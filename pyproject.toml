@@ -31,5 +31,8 @@ workbench = "workbench.__main__:main"
 [tool.setuptools]
 packages = ["colfile", "workbench"]
 
+[tool.setuptools.package-data]
+workbench = ["*.svg"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]        # the app has its own, in workbench/tests

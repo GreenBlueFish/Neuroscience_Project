@@ -118,12 +118,12 @@ def two_areas():
         "notes": "Estimates: p of 0.1, the input from the senses, and every weight and "
                  "delay between the areas.",
         "defaults": {"wire": excites("estimate")},
-        "populations": [{"id": name, "kind": kind, "layer": "thalamus", "cells": 50}
-                        for name, kind in (("relay_first", "relay_first"),
-                                           ("relay_higher", "relay_higher"), ("trn", "reticular"))],
+        "populations": [{"id": name, "kind": kind, "layer": "thalamus", "cells": cells}
+                        for name, kind, cells in (("relay_first", "relay_first", 902),     # as in the paper
+                                                  ("relay_higher", "relay_higher", 50), ("trn", "reticular", 50))],
         "devices": [{"id": "senses", "kind": "stimulator", "pattern": "spikes", "start": 100,
                      "length": 50, "size": 1000}],
-        "chips": [{"id": area, "use": "pd14.col.json", "n": 500} for area in ("area1", "area2")],
+        "chips": [{"id": area, "use": "pd14.col.json", "n": 2000} for area in ("area1", "area2")],
         "wires": wires,
     }
 

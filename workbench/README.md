@@ -1,7 +1,8 @@
 # workbench
 
-The window where you draw cortical columns. Stage 3 draws and edits. Running a column and
-watching it comes in stage 4. `docs/stage-3.md` says what everything should do and why.
+The window where you draw cortical columns, run them and watch them. `docs/stage-3.md` and
+`docs/stage-4.md` say what everything should do and why. Looking back in time, single cells,
+voltages, repeating a run and exporting are still to come.
 
 ## Install and start
 
@@ -12,8 +13,9 @@ In the project folder, on Windows:
 .venv\Scripts\python -m workbench examples\two-areas.col.json
 ```
 
-On Linux, use `.venv/bin/python`. Leave the file out to start with an empty window. The engine
-is not needed for drawing.
+On Linux, use `.venv/bin/python`. Leave the file out to start with an empty window. Drawing
+works without the engine. Running needs version 0.2.0 of it or newer, and `engine/README.md` says how
+to install that.
 
 ## A first drawing
 
@@ -22,6 +24,19 @@ is not needed for drawing.
 3. Point at the pyramidal cell. Drag from one of the small dots to the other cell.
 4. The new wire is selected, so its settings are on the right. Change its chance, p.
 5. Press Ctrl+S to make a checkpoint, then change anything you like. **Checkpoints** takes you back.
+
+## A first run
+
+1. Open `examples/two-areas.col.json` and press **Calm off**, so that it says **Calm on**.
+2. Press **Run**, or tap the space bar. Each layer lights up as its cells fire, and every spike is a
+   dot in the chart below. It starts 100 times slower than real life.
+3. Select `relay_first` and press **Send pulse**. Watch it reach L4, then L2/3 and L5. Some pulses
+   die out, as they do in the real network.
+4. Change the weight of a wire while it runs. Most values are used at once. The others start the run
+   over, and the bar at the bottom says why.
+
+**More**, **Run settings** holds everything you rarely need, such as how fast a light fades and how
+often the network is saved.
 
 ## The mouse and the keys
 
@@ -45,13 +60,17 @@ is not needed for drawing.
 | Select everything a box touches | Drag it from right to left |
 | Start a box on top of a wire or a cell | Hold Ctrl and drag |
 | Add one more to the selection | Hold Ctrl or Shift and click |
-| Put a panel away, or bring it back | **Panels**, or Ctrl+1, Ctrl+2 and Ctrl+3. The problems box can also be dragged down |
+| Put a panel away, or bring it back | **Panels**, or Ctrl+1 to Ctrl+4. The problems box can also be dragged down |
 | See only the drawing | F11 |
 | Move a part without it clicking into line | Hold Shift |
 | Delete, undo, redo | Delete, Ctrl+Z, Ctrl+Y |
 | Copy, cut, paste, select all | Ctrl+C, Ctrl+X, Ctrl+V, Ctrl+A |
 | Make a checkpoint | Ctrl+S |
 | Open the column behind a box | Double-click it |
+| Run or pause | Tap the space bar |
+| One step, or a longer one | Right arrow, or Shift and right arrow |
+| Start over, or send a pulse | Home, or P |
+| Zoom the spike chart in time, or look back | Turn the wheel over it, or drag it. Double-click follows the present again |
 
 Wires that leave the same part share a path, with a dot where they branch. Blue wires excite and
 red ones inhibit, unless you choose otherwise under **Wires**. Wires that arrive get evenly spaced
@@ -70,6 +89,9 @@ should move, or the other way round, choose under **More**, **Scrolling**.
 | `route.py` | Finds a path for a wire. No window code |
 | `ends.py` | Shares out the spots where wires meet a part. No window code |
 | `checkpoints.py` | Keeps, lists and brings back checkpoints. No window code |
+| `runner.py` | Runs the engine on a thread of its own, so the window never waits. No window code |
+| `activity.py` | From spikes to brightness, and the settings for watching. No window code |
+| `runbar.py`, `spikes.py` | The run bar with its settings, and the spike chart |
 | `canvas.py` | Draws, and handles the mouse |
 | `symbols.py`, `theme.py` | One small drawing per kind of part, and the colours |
 | `inspector.py` | The settings, built from the tables in `colfile/fields.py` |

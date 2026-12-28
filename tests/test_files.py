@@ -123,7 +123,8 @@ def test_2_2_2_4_2_6_order_ext_and_numbers(tmp_path):
 
 def test_canvas_keeps_bends_and_heights(tmp_path):
     chip = tmp_path / "pair.col.json"
-    canvas = {"positions": {"a": [1, 2]}, "bends": {"w": [[0, 1], [2.5, 1]]}, "heights": {"L5": 240}, "colors": {"w": "red"}}
+    canvas = {"positions": {"a": [1, 2]}, "bends": {"w": [[0, 1], [2.5, 1]]}, "heights": {"L5": 240}, "colors": {"w": "red"},
+              "watch": {"slower": 20}}
     save_canvas(canvas, chip)
     assert read_canvas(chip) == canvas and read_layout(chip) == {"a": [1, 2]}
     for key, bad in (("bends", {"w": [1, 2]}), ("heights", {"L5": "tall"}), ("colors", {"w": 3})):

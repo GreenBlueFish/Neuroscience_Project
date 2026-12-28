@@ -4,9 +4,9 @@ import math
 
 from colfile import fields as F
 from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QFont, QPainterPath, QPen, QPolygonF, QTransform
+from PySide6.QtGui import QColor, QFont, QPainterPath, QPen, QPolygonF, QRadialGradient, QTransform
 
-from .view import BODY, CHIP_HEAD, CHIP_WIDTH, PIN_ROW, STEM, TAG_HEIGHT, TAG_WIDTH, chip_height, pin_spot
+from .view import BODY, CHIP_HEAD, CHIP_WIDTH, PIN_ROW, STEM, TAG_HEIGHT, TAG_WIDTH, USUAL, chip_height, pin_spot
 
 B = BODY
 FONT = 11
@@ -63,7 +63,7 @@ def edge(kind, side, at, top=False):
     return EDGES[key]
 
 
-def draw(painter, part, theme, scale, selected=False, wired=(), tint=None):
+def draw(painter, part, theme, scale, selected=False, wired=(), tint=None, lit=0):
     """Draw a part around its own middle. `wired` holds the chip pins that have a wire."""
     if part.group == "chip":
         return _chip(painter, part, theme, scale, selected, wired, tint)
@@ -72,7 +72,7 @@ def draw(painter, part, theme, scale, selected=False, wired=(), tint=None):
     name = "device" if part.group == "device" else "inhibit" if part.kind in F.INHIBITS else "excite"
     color = theme.color("accent") if selected else tint or theme.color(name)
     fill = QColor(color)
-    fill.setAlpha(60 if selected else 34)
+    fill.setAlpha(round((60 if selected else 34) + lit * (255 - 60)))
     pen = QPen(color, max(2.2 if selected else 1.5, 1 / scale))
     pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
     painter.setPen(pen)
@@ -83,9 +83,48 @@ def draw(painter, part, theme, scale, selected=False, wired=(), tint=None):
     painter.setBrush(fill)
     painter.drawPath(body(part.kind))
     if scale > 0.3:
-        _marks(painter, part.kind, color, theme)
+        _marks(painter, part.kind, theme.color("canvas") if lit > 0.6 else color, theme)
     if scale * FONT > 5.5:
         _text(painter, theme.color("ink"), 0, B + 3, part.label, Qt.AlignmentFlag.AlignHCenter)
+
+
+def color_of(kind, theme, tint=None):
+    return tint or theme.color("inhibit" if kind in F.INHIBITS else "excite")
+
+
+def halo(painter, part, theme, lit, tint=None):
+    """Light around a group whose cells just fired."""
+    color = QColor(color_of(part.kind, theme, tint))
+    shine = QRadialGradient(QPointF(0, 0), B + 20)
+    for at, alpha in ((0, 190), (0.55, 150), (1, 0)):
+        color.setAlpha(round(alpha * lit))
+        shine.setColorAt(at, color)
+    painter.setPen(Qt.PenStyle.NoPen)
+    painter.setBrush(shine)
+    painter.drawEllipse(QPointF(0, 0), B + 20, B + 20)
+
+
+def lights(painter, part, theme, scale, layers, calmed):
+    """One light for each layer of a column drawn as a box, above it, and the sign that it is calmed."""
+    top = -chip_height(part) / 2
+    for i, (name, lit) in enumerate(layers.items()):
+        x, y = -CHIP_WIDTH / 2 + CHIP_WIDTH * (i + 0.5) / len(layers), top - 13
+        label = USUAL.get(name, name)
+        wide = 7 * len(label) if scale * FONT > 5.5 else 0
+        color = theme.color("excite")
+        painter.setPen(QPen(color, 1.2))
+        color.setAlpha(round(20 + 235 * lit))
+        painter.setBrush(color)
+        painter.drawEllipse(QPointF(x - wide / 2, y), 6, 6)
+        if wide:
+            _text(painter, theme.color("ink"), x - wide / 2 + 9, y - 8, label, Qt.AlignmentFlag.AlignLeft)
+    if calmed:
+        box = QRectF(-21, top + CHIP_HEAD + 2, 42, 16)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(theme.color("accent"))
+        painter.drawRoundedRect(box, 8, 8)
+        if scale * FONT > 5.5:
+            _text(painter, QColor("#ffffff"), 0, top + CHIP_HEAD + 2, "calm", Qt.AlignmentFlag.AlignHCenter, size=10)
 
 
 def _marks(painter, kind, color, theme):

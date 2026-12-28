@@ -7,6 +7,7 @@ label come from the two small tables below.
 import copy
 import json
 import math
+from pathlib import Path
 
 from colfile import fields as F
 from colfile.network import merge
@@ -30,7 +31,8 @@ UNITS = {
     "w_max": "pA", "rate": "Hz", "start": "ms", "step": "ms", "size": "pA",
 }
 LABELS = {
-    "id": "Name", "cells": "Cells", "share": "Share of n", "n": "Cells, n", "parts": "Parts per cell",
+    "id": "Name", "cells": "Cells", "share": "Share of n", "n": "Cells, n", "full_n": "Full size", "calm": "Calm small columns",
+    "parts": "Parts per cell",
     "solver": "Method", "start_voltage": "Start voltage", "site": "Lands on", "p": "Chance, p",
     "from": "From", "to": "To", "self": "To itself", "sub": "Per sublayer", "p_scale": "Scale p by",
     "short_term": "Short-term", "on": "Watches", "what": "Records", "cell": "Cell number", "use": "Made from",
@@ -41,6 +43,7 @@ START = {       # what a rule starts with when it is chosen
     "stdp": {"a_plus": 0.01, "a_minus": 0.012, "tau_plus": 20, "tau_minus": 20, "w_max": 200},
 }
 KEPT = ("id", "kind", "layer", "from", "to", "share", "use", "on", "at")       # an item is nothing without these
+TICK = (Path(__file__).parent / "tick.svg").as_posix()
 ONLY_LIF = ("exact", "exponential_euler")
 NOT_BUILT = ("dormand_prince",)
 YOURS = "Your own"
@@ -504,6 +507,7 @@ class Inspector(QScrollArea):
                 self._name(first.id)
             self._fields(bases, F.CHIP_REF, skip=("id", "overrides", "array"))
             if len(keys) == 1:
+                self._note(self._calm_words(first.id))
                 self._pins_used(first)
                 button = QPushButton("Open this column")
                 button.clicked.connect(lambda: self.open_column.emit(first.id))
@@ -654,6 +658,20 @@ class Inspector(QScrollArea):
             return next((p.cells for p in population.parts if p.name == part), None)
         return population.cells
 
+    def _calm_words(self, box):
+        """What calm does to a box now, wherever that was decided."""
+        node = next((n for n in self.document.network.nodes if n.path == box), None)
+        if node is None:
+            return "Calm needs the column's file."
+        full = f"Its full size is {node.full_n:,} cells." if isinstance(node.full_n, int) else "It has no full size, so calm has no effect."
+        return f"This column is {'calmed' if node.calm is True else 'not calmed'} now. {full}"
+
+    def _times_of(self, name):
+        """How many times over a group connects, in a calmed column."""
+        nodes = self.document.network.nodes
+        population = nodes[0].populations.get(name) if nodes else None
+        return population.times if population else 1
+
     def _shares(self, part):
         """How a population is shared between the parts of a split layer."""
         _, i, item = self.document.find(part.id)
@@ -687,11 +705,16 @@ class Inspector(QScrollArea):
         rule, p, count = item.get("cells"), item.get("p"), item.get("count")
         if n is None or m is None:
             return
-        about = {"random": lambda: n * m * p, "random_multi": lambda: synapse_count(p, n, m),
+        times = self._times_of(a.id)
+        about = {"random": lambda: n * m * min(1, p * times), "random_multi": lambda: synapse_count(p, n, m, times),
                  "fixed_in": lambda: count * m, "fixed_out": lambda: count * n,
                  "one_to_one": lambda: n, "all": lambda: n * m}.get(rule)
         try:
-            self._note(f"About {round(about()):,} synapses, from {n:,} cells to {m:,}")
+            count = about()
+            self._note(f"About {round(count):,} synapses, from {n:,} cells to {m:,}. "
+                       f"Each cell gets about {count / m:,.3g}")
+            if times > 1 and rule == "random" and p * times > 1:
+                self._note(f"Calm would need {n * p * times:,.0f} for each cell, but this rule connects a pair only once.")
         except (TypeError, ValueError, ZeroDivisionError):
             pass
 
@@ -715,7 +738,11 @@ class Inspector(QScrollArea):
         if isinstance(field, F.Flag):
             box = QCheckBox()
             box.setObjectName("/".join(map(str, bind.path)))
-            box.setChecked(bool(bind.value))
+            value = bind.value
+            if name == "calm" and not bind.is_own:          # what is around a box decides for it
+                nodes = {n.path: n.calm for n in self.document.network.nodes}
+                value = any(nodes.get(get(self.document.state, (*b, "id"))) is True for b in bind.bases)
+            box.setChecked(bool(value))
             box.clicked.connect(bind.set)
             return self._line(label, box, bind, indent=indent)
         if isinstance(field, F.Number):
@@ -1036,6 +1063,9 @@ def style(theme):
     QLineEdit, QPlainTextEdit {{ background: {t.canvas}; color: {t.ink}; border: 1px solid {t.rule};
         border-radius: 4px; padding: 2px 5px; min-height: 18px; selection-background-color: {t.accent}; }}
     QLineEdit[faded="true"], QPlainTextEdit[faded="true"], QComboBox[faded="true"] {{ color: {t.faded}; }}
+    QCheckBox::indicator {{ width: 13px; height: 13px; border: 1px solid {t.faded}; border-radius: 3px;
+        background: {t.canvas}; }}
+    QCheckBox::indicator:checked {{ background: {t.accent}; border-color: {t.accent}; image: url({TICK}); }}
     QLineEdit:focus, QPlainTextEdit:focus {{ border-color: {t.accent}; }}
     QLineEdit[bad="true"], QPlainTextEdit[bad="true"] {{ border: 1px solid {t.bad}; color: {t.bad}; }}
     """

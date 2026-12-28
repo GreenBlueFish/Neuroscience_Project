@@ -18,7 +18,8 @@ from colfile.network import COPY, Network
 
 from . import view as V
 
-DRAWING = ("positions", "bends", "heights", "colors")        # what the layout file holds
+DRAWING = ("positions", "bends", "heights", "colors", "watch")       # what the layout file holds
+WHOLE = ("Go back", "Load the changed file")        # steps that bring back everything, also how it is watched
 GONE = object()         # setting a value to GONE removes it
 
 
@@ -198,9 +199,35 @@ class Document:
         if take:
             label, state = take.pop()
             before = self.state
+            if label not in WHOLE and state["watch"] != before["watch"]:      # how you watch a run is not an edit, so it is not undone
+                state = state | {"watch": before["watch"]}
             give.append((label, before))
             self.state = state
             self._tell(before)
+
+    def watch(self, name, value=None):
+        """Change how a run is watched. None goes back to the usual value. Not a step to undo."""
+        now = {k: v for k, v in self.state["watch"].items() if k != name} | ({} if value is None else {name: value})
+        if now != self.state["watch"]:
+            before, self.state = self.state, self.state | {"watch": now}
+            self._tell(before)
+
+    def calm_columns(self):
+        """{path of a column: is it calmed}, for every column in the drawing. "" is the drawing itself."""
+        return {node.path: node.calm is True for node in self.network.nodes
+                if any(p.layer != V.THALAMUS for p in node.populations.values())}
+
+    def set_calm(self, on):
+        """Calm every column in the drawing, or none."""
+        with self.step("Calm small columns"):
+            self.set(("chip", "calm"), True if on else GONE)
+            for i, item in enumerate(self.chip.get("chips") or []):
+                if isinstance(item, dict):
+                    self.set(("chip", "chips", i, "calm"), GONE)
+            for path, calm in self.calm_columns().items():      # a column's own file may say otherwise
+                kind, i, _ = self.find(COPY.sub("", path.partition("/")[0]))
+                if calm != on and kind == "chips":
+                    self.set(("chip", "chips", i, "calm"), on)
 
     def _add(self, kind, item):
         have = self.chip.get(kind)
@@ -906,7 +933,7 @@ class Document:
     def take_theirs(self):
         """After an outside change: load it, as one step that can be undone."""
         chip, canvas = read(self.path, allow_problems=True), read_canvas(self.path)
-        with self.step("Load the changed file"):
+        with self.step(WHOLE[1]):
             self.state = {"chip": chip, **canvas}
         self._saved, self._stamp = self.state, self._look()
 

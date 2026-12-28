@@ -26,7 +26,7 @@
       "id": "relay_first",
       "kind": "relay_first",
       "layer": "thalamus",
-      "cells": 50
+      "cells": 902
     },
     {
       "id": "relay_higher",
@@ -55,12 +55,12 @@
     {
       "id": "area1",
       "use": "pd14.col.json",
-      "n": 500
+      "n": 2000
     },
     {
       "id": "area2",
       "use": "pd14.col.json",
-      "n": 500
+      "n": 2000
     }
   ],
   "wires": [

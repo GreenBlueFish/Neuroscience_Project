@@ -18,6 +18,9 @@ PART_DATA = "application/x-workbench-part"
 CLOSE = 8                   # how near the mouse must be to a dot or a line, in pixels
 CLEAR = 8                   # how close to a part a stretch can be pushed
 FARTHEST, CLOSEST = 0.0001, 40     # only where the arithmetic of the screen gives out
+NONE, SHIFT = Qt.KeyboardModifier.NoModifier, Qt.KeyboardModifier.ShiftModifier
+RUN_KEYS = {(Qt.Key.Key_Right, NONE): "step", (Qt.Key.Key_Right, SHIFT): "long", (Qt.Key.Key_Home, NONE): "start",
+            (Qt.Key.Key_P, NONE): "pulse"}
 SLICE = 0.012               # seconds of routing between two screen updates
 
 
@@ -35,14 +38,20 @@ class PartItem(QGraphicsItem):
     def boundingRect(self):
         x0, y0, x1, y1 = self.part.rect
         wide = max(0, len(self.part.label) * 4 - (x1 - x0) / 2) + 6
-        return QRectF(x0 - self.part.x - wide, y0 - self.part.y - 6, x1 - x0 + 2 * wide, y1 - y0 + 12)
+        up = 28 if self.part.group == "chip" else 24        # room for the lights and the glow
+        return QRectF(x0 - self.part.x - wide - 20, y0 - self.part.y - up, x1 - x0 + 2 * wide + 40, y1 - y0 + up + 6)
 
     def paint(self, painter, option, widget=None):
         c = self.canvas
-        if c.selection and self.part.key not in c.near:
+        if c.selection and self.part.key not in c.near and not c.live:
             painter.setOpacity(0.4)
-        symbols.draw(painter, self.part, c.theme, option.levelOfDetailFromTransform(painter.worldTransform()),
-                     self.part.key in c.selection, c.wired.get(self.part.key, ()), c.tints.get(self.part.key))
+        key, scale = self.part.key, option.levelOfDetailFromTransform(painter.worldTransform())
+        lit = c.glow.get(key, 0) if self.part.group == "cell" else 0
+        if lit:
+            symbols.halo(painter, self.part, c.theme, lit, c.tints.get(key))
+        symbols.draw(painter, self.part, c.theme, scale, key in c.selection, c.wired.get(key, ()), c.tints.get(key), lit)
+        if self.part.group == "chip":
+            symbols.lights(painter, self.part, c.theme, scale, c.lights.get(key, {}) if c.live else {}, key in c.calmed)
 
 
 class LineItem(QGraphicsItem):
@@ -68,10 +77,11 @@ class LineItem(QGraphicsItem):
         c, line = self.canvas, self.line
         chosen = line.key in c.selection
         lit = line.key in c.lit
-        if c.only and not lit:
+        if c.only and not lit and not c.live:
             return
         chosen = chosen and len(c.selection) == 1       # with more, each keeps its own colour
-        color = c.theme.color("accent" if chosen else "rule") if chosen or line.paused or c.selection and not lit \
+        color = c.theme.color("accent" if chosen else "rule") if chosen or line.paused \
+            or c.selection and not lit and not c.live \
             else c.color_of(line)
         wide = chosen or lit
         pen = QPen(color, max(2.4 if chosen else 2 if lit else 1.4, (1.6 if wide else 0.9) / scale))
@@ -141,6 +151,7 @@ class Canvas(QGraphicsView):
     said = Signal(str)              # a sentence for the status bar
     opened = Signal(str)            # a chip was double-clicked
     asked_split = Signal(str)       # a layer that needs names for its sublayers
+    asked_run = Signal(str)         # a key of the run bar: run, step, long, start or pulse
 
     def __init__(self, document, theme, parent=None):
         super().__init__(parent)
@@ -163,6 +174,11 @@ class Canvas(QGraphicsView):
         self.colors = "effect"          # how wires are coloured: plain, effect, layer or part
         self.only = False               # show no wires but those of what is selected
         self.tints = {}                 # part key -> its colour, when it is not the usual one
+        self.live = False               # a run is going on or is paused, so nothing steps back
+        self.glow = {}                  # part key -> how lit it is, 0 to 1
+        self.lights = {}                # box -> {layer: how lit it is}
+        self.calmed = set()             # boxes that hold a calmed column
+        self.about = None               # gives words about a part during a run
         self.frozen = False             # only for looking, as with an old checkpoint
         self.items_of = {}                          # part key -> its item, as lines_of has for lines
         self.drawn = {}                             # key -> the Part as it is on the screen
@@ -181,7 +197,7 @@ class Canvas(QGraphicsView):
         self.sketch = []                # that wire's points
         self.ghosts = []                # bands shown while a cell is dragged in
         self.mouse = QPointF()
-        self.space = False
+        self.space = self.tapped = False
         self.dendrites = False
         self.wheel = "auto"             # or zoom, or move
         self.buttons = []               # Split and Join: (rectangle, layer, words)
@@ -447,7 +463,8 @@ class Canvas(QGraphicsView):
         was = dict(zip(points, points))
         for end in (0, 1):
             way, place = self.spots.get((line.key, end), (None, None))
-            if way is None or len(points) < 2:
+            spot = self._spot(item, end)
+            if way is None or len(points) < 2 or spot is None:      # an old spot, from before it changed
                 continue
             part = self.part(line.b if end else line.a)
             points = points[::-1] if end else points
@@ -455,7 +472,7 @@ class Canvas(QGraphicsView):
             if not (upright if way else level)(here, beside) or abs(here[1 - way] - place) < 0.01:
                 points = points[::-1] if end else points
                 continue
-            moved = ends.shift(points, way, place) if self._spot(item, end)[0] != "tip" else None
+            moved = ends.shift(points, way, place) if spot[0] != "tip" else None
             if moved:
                 n = len([p for p, q in zip(points, moved) if p != q])
                 stretch = [*moved[:n], *moved[n:n + 1]]
@@ -774,6 +791,7 @@ class Canvas(QGraphicsView):
 
     def mousePressEvent(self, event):
         self.ready = True
+        self.tapped = False             # the space bar is for moving the view now
         self.setFocus()
         where, pixel = self.scene_point(event.position()), event.position()
         self.mouse = where
@@ -858,7 +876,7 @@ class Canvas(QGraphicsView):
         plain = keys in (Qt.KeyboardModifier.NoModifier, Qt.KeyboardModifier.KeypadModifier)
         if key == Qt.Key.Key_Space:
             if not event.isAutoRepeat():
-                self.space = True
+                self.space = self.tapped = True
                 self.viewport().setCursor(Qt.CursorShape.OpenHandCursor)
         elif isinstance(self.tool, HandWire) and key == Qt.Key.Key_Backspace:
             self.tool.take_back()
@@ -873,6 +891,8 @@ class Canvas(QGraphicsView):
         elif key == Qt.Key.Key_F and plain:
             self.ready = True
             self.fit()
+        elif not self.frozen and (key, keys & ~Qt.KeyboardModifier.KeypadModifier) in RUN_KEYS:
+            self.asked_run.emit(RUN_KEYS[key, keys & ~Qt.KeyboardModifier.KeypadModifier])
         else:
             super().keyPressEvent(event)
 
@@ -881,10 +901,13 @@ class Canvas(QGraphicsView):
             self.space = False
             if not isinstance(self.tool, Pan):
                 self.viewport().unsetCursor()
+            if self.tapped and not self.frozen:
+                self.asked_run.emit("run")
+            self.tapped = False
         super().keyReleaseEvent(event)
 
     def focusOutEvent(self, event):
-        self.space = False
+        self.space = self.tapped = False
         super().focusOutEvent(event)
 
     def cancel(self):
@@ -1138,12 +1161,27 @@ class Canvas(QGraphicsView):
             symbols.draw(painter, V.Part("", "", group, self.dragging, "", 0, 0, stem=self.dragging == "pyramidal"),
                          self.theme, scale)
 
+    def _say_about(self, painter):
+        """How much the group under the mouse fires."""
+        part = self.part(self.hover) if self.live and self.about and self.hover and not self.tool else None
+        words = self.about(part) if part and self.underMouse() else ""
+        if words:
+            spot = self.viewportTransform().map(QPointF(part.x, part.rect[1]))
+            wide = painter.fontMetrics().horizontalAdvance(words) + 16
+            box = QRectF(spot.x() - wide / 2, spot.y() - 30, wide, 22)
+            painter.setPen(QPen(self.theme.color("rule"), 1))
+            painter.setBrush(self.theme.color("panel"))
+            painter.drawRoundedRect(box, 5, 5)
+            painter.setPen(self.theme.color("ink"))
+            painter.drawText(box, Qt.AlignmentFlag.AlignCenter, words)
+
     def _labels(self, painter):
         """Layer names stay at the left of the window, however far you move."""
         self.buttons = []
         font = QFont(self.font())
         font.setPixelSize(12)
         painter.setFont(font)
+        self._say_about(painter)
         bands = self.ghosts or self.document.view.bands
         width = self.viewport().width()
         to = self.viewportTransform()

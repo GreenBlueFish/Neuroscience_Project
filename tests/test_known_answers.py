@@ -76,7 +76,13 @@ def test_pd14_synapses(n, one, every):
 
 
 def test_6_1_two_areas():
-    flat, wires, cells = network("two-areas")
+    _, _, cells = network("two-areas")
+    assert sum(cells.values()) == 2 * 2000 + 902 + 50 + 50          # its size since stage 4
+    chip = read(EXAMPLES / "two-areas.col.json")
+    chip["populations"][0]["cells"] = 50                            # the size this answer was worked out for
+    for box in chip["chips"]:
+        box["n"] = 500
+    flat, wires, cells = network("two-areas", chip)
     assert (len(flat["populations"]), sum(cells.values()), len(wires)) == (19, 1150, 128)
     assert len(flat["wires"]) == 128 + 16
     assert len(flat["devices"]) == 1 + 16

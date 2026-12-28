@@ -138,7 +138,7 @@ def test_delete_lines(folder):
 def test_copying_a_box_gives_another_copy_of_the_column(folder):
     d = opened(folder, "two-areas")
     [new] = d.paste(d.copy(["area1"]))
-    assert new == "area12" and by(d, "chips", new) == {"id": "area12", "use": "pd14.col.json", "n": 500}
+    assert new == "area12" and by(d, "chips", new) == {"id": "area12", "use": "pd14.col.json", "n": 2000}
     many = d.paste(d.copy(list(d.view.parts)))
     assert len(many) == 7 and codes(d) == [] and len(d.chip["wires"]) == 22
 

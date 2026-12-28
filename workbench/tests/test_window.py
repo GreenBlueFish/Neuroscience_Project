@@ -523,13 +523,25 @@ def test_panels_can_be_put_away(window, folder):
     window.show()
     settle(window)
     wide = window.canvas.width()
-    for name, act in window.panel_acts.items():
-        act.trigger()
+    usual = ("parts", "settings", "problems")
+    window.panel_acts["spikes"].trigger()               # it shares its place with the problems
+    assert window.panel_shown("spikes") and not window.panel_shown("problems")
+    assert window.panel_acts["spikes"].isChecked() and not window.panel_acts["problems"].isChecked()
+    settle(window)
+    high = window.down.sizes()[1]
+    window.only_drawing(), window.only_drawing()
+    settle(window)
+    assert window.panel_shown("spikes") and abs(window.down.sizes()[1] - high) < 5 and high > 200
+    window.panel_acts["problems"].trigger()
+    assert window.panel_shown("problems") and not window.panel_shown("spikes")
+    window.settings.remove("panels")
+    for name in usual:
+        window.panel_acts[name].trigger()
         assert not window.panel_shown(name)
     settle(window)
     assert window.canvas.width() > wide + 400 and window.settings.value("panel/parts") == "off"
     window.only_drawing()
-    assert all(window.panel_shown(n) for n in window.SIZES)
+    assert all(window.panel_shown(n) for n in usual)
     settle(window)
     assert abs(window.canvas.width() - wide) < 30
     window.down.setSizes([2000, 0]), window._panels_dragged()

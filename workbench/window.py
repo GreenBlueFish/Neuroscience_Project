@@ -16,6 +16,8 @@ from . import view as V
 from .canvas import PART_DATA, Canvas
 from .document import Document, Refused
 from .inspector import Inspector, style
+from .runbar import RunBar
+from .spikes import SpikeChart
 from .theme import DARK, LIGHT
 
 FILES = "Columns (*.col.json);;All files (*)"
@@ -77,6 +79,7 @@ class Page(QWidget):
         self.document, self.canvas = document, Canvas(document, theme)
         self.trouble = ""               # why the file cannot be saved, if it cannot
         self.boxes = None
+        self.live = None                # its run, once there is one
         self.bar = QFrame(objectName="bar")
         row = QHBoxLayout(self.bar)
         row.setContentsMargins(12, 6, 12, 6)
@@ -117,13 +120,35 @@ class Window(QMainWindow):
         self.problems.setFrameShape(QFrame.Shape.NoFrame)
         self.problems.setWordWrap(True)
         self.problems.itemClicked.connect(self._go_to_problem)
-        self.problem_title = QLabel(objectName="problem_title")
+        self.problem_title = QToolButton(objectName="tab", checkable=True)
+        self.problem_title.clicked.connect(lambda: self.show_panel("problems", True))
+        self.spike_title = QToolButton(objectName="tab", checkable=True, text="Spikes")
+        self.spike_title.clicked.connect(lambda: self.show_panel("spikes", True))
+        self.chart = SpikeChart(LIGHT)
+        self.follow = QToolButton(objectName="tab", text="Follow the present")
+        self.follow.clicked.connect(lambda: self.chart.follow())
+        self.rates = QToolButton(objectName="tab", text="Show rates", checkable=True,
+                                 toolTip="Spikes per second for each group, instead of dots")
+        self.rates.clicked.connect(self._show_rates)
+        self.chart.moved.connect(self._show_tabs)
+        self.runbar = RunBar(self)
+        for button in (self.problem_title, self.spike_title, self.follow, self.rates):
+            button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
 
         below = QWidget()
         column = QVBoxLayout(below)
         column.setContentsMargins(0, 0, 0, 0)
         column.setSpacing(0)
-        column.addWidget(self.problem_title), column.addWidget(self.problems, 1)
+        head = QHBoxLayout()
+        head.setContentsMargins(8, 3, 8, 2)
+        head.addWidget(self.spike_title), head.addWidget(self.problem_title)
+        head.addStretch(1)
+        head.addWidget(self.follow), head.addWidget(self.rates)
+        top = QWidget(objectName="below")
+        top.setLayout(head)
+        self.lower = QStackedWidget()
+        self.lower.addWidget(self.problems), self.lower.addWidget(self.chart)
+        column.addWidget(top), column.addWidget(self.lower, 1)
         self.middle = QStackedWidget()
         self.middle.addWidget(self._start_page()), self.middle.addWidget(self.tabs)
         self.below = below
@@ -147,8 +172,12 @@ class Window(QMainWindow):
         self.across, self.down = across, down
         self.setCentralWidget(down)
         self._toolbar()
+        self.addToolBarBreak()
+        self.addToolBar(self.runbar)
+        lower = [n for n in ("problems", "spikes") if self.settings.value(f"panel/{n}") == "on"]
         for name in self.SIZES:
-            self.show_panel(name, self.settings.value(f"panel/{name}") != "off")
+            on = self.settings.value(f"panel/{name}") != "off"
+            self.show_panel(name, on and not (name == "spikes" and (not lower or lower == ["problems"])))
         self.statusBar()            # there from the start, so nothing jumps when it speaks
 
         self.saver = QTimer(self, singleShot=True, interval=SAVE_AFTER, timeout=self.save_all)
@@ -243,7 +272,7 @@ class Window(QMainWindow):
         panels = QMenu(self)
         self.panel_acts = {}
         for name, words, keys in (("parts", "Parts", "Ctrl+1"), ("settings", "Settings", "Ctrl+2"),
-                                  ("problems", "Problems", "Ctrl+3")):
+                                  ("problems", "Problems", "Ctrl+3"), ("spikes", "Spikes", "Ctrl+4")):
             act = panels.addAction(words, lambda n=name: self.show_panel(n, self.panel_acts[n].isChecked()))
             act.setCheckable(True)
             act.setShortcut(QKeySequence(keys))
@@ -276,6 +305,9 @@ class Window(QMainWindow):
             act = wheel.addAction(words, lambda v=value: self._set_wheel(v))
             act.setCheckable(True)
             self.wheel_of[value] = act
+        menu.addAction("Run settings", self.runbar.run_settings)
+        menu.addAction("Models folder", self.ask_models)
+        menu.addSeparator()
         for name in ("Make a checkpoint", "Select all", "Close tab"):
             menu.addAction(self.actions_of[name])
         more = QToolButton(text="More", popupMode=QToolButton.ToolButtonPopupMode.InstantPopup)
@@ -292,20 +324,36 @@ class Window(QMainWindow):
 
     # -- panels that can be put away -----------------------------------------------------------
 
-    SIZES = {"parts": 158, "settings": 350, "problems": 96}
+    SIZES = {"parts": 158, "settings": 350, "problems": 96, "spikes": 250}
+    LOWER = ("problems", "spikes")          # these two share a place
 
     def _place_of(self, name):
-        return (self.down, 1) if name == "problems" else (self.across, 0 if name == "parts" else 2)
+        return (self.down, 1) if name in self.LOWER else (self.across, 0 if name == "parts" else 2)
 
     def panel_shown(self, name):
         splitter, i = self._place_of(name)
-        return not splitter.widget(i).isHidden()
+        return not splitter.widget(i).isHidden() and (name not in self.LOWER
+                                                      or self.lower.currentIndex() == self.LOWER.index(name))
 
     def show_panel(self, name, on):
         """Put a panel away, or bring it back at the size it had."""
         splitter, i = self._place_of(name)
         sizes = splitter.sizes()
-        if on != self.panel_shown(name):
+        if name in self.LOWER and not on and not self.panel_shown(name):
+            self.panel_acts[name].setChecked(False)         # the other one is there
+            return self.settings.setValue(f"panel/{name}", "off")
+        if name in self.LOWER and on and not self.panel_shown(name):
+            other = self.LOWER[1 - self.LOWER.index(name)]
+            if self.panel_shown(other):
+                if sizes[i] > 20:
+                    self.settings.setValue(f"size/{other}", sizes[i])
+                self.settings.setValue(f"panel/{other}", "off")
+                self.panel_acts[other].setChecked(False)
+                size = int(self.settings.value(f"size/{name}") or self.SIZES[name])
+                splitter.setSizes([max(sum(sizes) - size, 100), size])
+            self.lower.setCurrentIndex(self.LOWER.index(name))
+            self._show_tabs()
+        if on != self.panel_shown(name) or on and splitter.widget(i).isHidden():
             if not on and sizes[i] > 20:
                 self.settings.setValue(f"size/{name}", sizes[i])
             splitter.widget(i).setVisible(on)
@@ -330,9 +378,52 @@ class Window(QMainWindow):
         shown = [n for n in self.SIZES if self.panel_shown(n)]
         if shown:
             self.settings.setValue("panels", shown)
-        back = self.settings.value("panels") or list(self.SIZES)
+        back = self.settings.value("panels") or ["parts", "settings", "problems"]
         for name in self.SIZES:
             self.show_panel(name, not shown and name in ([back] if isinstance(back, str) else back))
+
+    def _show_tabs(self):
+        spikes = self.lower.currentIndex() == 1
+        self.spike_title.setChecked(spikes), self.problem_title.setChecked(not spikes)
+        self.rates.setVisible(spikes)
+        self.follow.setVisible(spikes and self.chart.end is not None)
+
+    def show_spikes(self):
+        """A run began. Bring the chart up, unless the user put that whole place away."""
+        if self.panel_shown("problems"):
+            self.show_panel("spikes", True)
+        self.show_chart()
+
+    def _show_rates(self, on):
+        self.chart.rates = on
+        self.chart.update()
+
+    def show_chart(self):
+        """The groups that are selected, or all of them, or those a recorder points at."""
+        page, chart = self.page, self.chart
+        live = page.live if page else None
+        chart.live = live if live and live.places else None
+        if chart.live:
+            under = live.places.under
+            keys = [k for k in page.canvas.selection if k in page.document.view.parts]
+            watched = [name for item in V.items(page.document.chip, "devices") if item.get("kind") == "recorder"
+                       for name in (item.get("on") if isinstance(item.get("on"), list) else [item.get("on")])]
+            for names in (keys, watched):
+                chosen = {path for name in names if isinstance(name, str) for path in under(name)}
+                if chosen:
+                    break
+            chart.shown = [p for p in live.places.order if not chosen or p in chosen]
+            chart.tints = page.canvas.tints
+            chart.window_ms = live.get("rates")
+        if self.panel_shown("spikes"):
+            chart.update()
+
+    def ask_models(self):
+        folder = QFileDialog.getExistingDirectory(self, "The folder with your own neuron models. Their code is run",
+                                                  self.settings.value("models") or self._folder())
+        if folder:
+            self.settings.setValue("models", folder)
+            self.say(f"Neuron models now come from {folder}.")
 
     def _tidy(self):
         if self.document:
@@ -375,7 +466,16 @@ class Window(QMainWindow):
         QToolBar QToolButton::menu-indicator {{ image: none; }}
         QSplitter::handle {{ background: {t.rule}; }}
         QListWidget {{ background: {t.panel}; color: {t.ink}; }}
-        #problem_title {{ background: {t.panel}; font-weight: 600; padding: 6px 12px 2px; }}
+        #below {{ background: {t.panel}; }}
+        #tab {{ border: none; border-radius: 4px; padding: 3px 8px; color: {t.faded}; font-weight: 600; }}
+        #tab:hover {{ color: {t.ink}; }}
+        #tab:checked {{ color: {t.ink}; background: {t.rule}; }}
+        #run {{ font-weight: 600; }}
+        #arrow {{ padding: 4px 3px; color: {t.faded}; }}
+        #clock {{ color: {t.ink}; font-weight: 600; padding-left: 6px; }}
+        #calm {{ color: {t.faded}; }}
+        QToolBar #calm:checked {{ background: {t.accent}; color: #ffffff; }}
+        #why {{ color: {t.faded}; }}
         #problems::item {{ padding: 2px 9px; }}
         #bar {{ background: {t.panel}; border-bottom: 2px solid {t.bad}; }}
         QTabWidget::pane {{ border: none; }}
@@ -391,6 +491,8 @@ class Window(QMainWindow):
         QPushButton:hover {{ border-color: {t.accent}; }}
         """)
         self.moon.setIcon(_half_circle(theme))
+        self.chart.theme = theme
+        self.chart.update()
         self.parts.fill(theme)
         for page in self.pages():
             page.canvas.theme = theme
@@ -443,7 +545,10 @@ class Window(QMainWindow):
         path = path.with_name(path.name.removesuffix(".json").removesuffix(".col") + ".col.json")
         try:
             path.unlink(missing_ok=True) if self._may_replace(path) else None
-            self._add(Document.new(path))
+            document = Document.new(path)
+            for name, value in (self.settings.value("watch") or {}).items():
+                document.watch(name, value)
+            self._add(document)
         except OSError as error:
             self.tell("New column", str(error))
 
@@ -487,6 +592,8 @@ class Window(QMainWindow):
         canvas.only = self.only.isChecked()
         canvas.color_by(self.settings.value("colors") or "effect")
         canvas.chosen.connect(self.inspector.refresh)
+        canvas.chosen.connect(self.show_chart)
+        canvas.asked_run.connect(self.runbar.ask)
         canvas.said.connect(self.say)
         canvas.opened.connect(self.open_box)
         canvas.asked_split.connect(self.ask_split)
@@ -517,6 +624,7 @@ class Window(QMainWindow):
     def close_tab(self, i):
         page = self.tabs.widget(i)
         if page and self._save(page, closing=True):
+            self.runbar.close_run(page)
             self.tabs.removeTab(i)
             page.deleteLater()
 
@@ -525,6 +633,8 @@ class Window(QMainWindow):
             if not self._save(page, closing=True):
                 self.tabs.setCurrentWidget(page)
                 return event.ignore()
+        for page in self.pages():
+            self.runbar.close_run(page)
         event.accept()
 
     def _tab_changed(self, _=None):
@@ -535,6 +645,13 @@ class Window(QMainWindow):
             act.setEnabled(not act.needs or bool(self.page))
         self.dendrites.setChecked(bool(self.canvas) and self.canvas.dendrites)
         self.inspector.look_at(self.canvas)
+        for page in self.pages():
+            if page is not self.page:
+                self.runbar.left(page)
+        self.chart.follow()
+        self.runbar._seen = None
+        self.runbar.timer.start()
+        self.show_chart()
         self._check()
         self._show_saved()
 
@@ -543,6 +660,7 @@ class Window(QMainWindow):
     def _changed(self, page, before):
         if not self.saver.isActive():           # counted from the first change, so it is never late
             self.saver.start()
+        self.runbar.changed(page, before)
         if page is self.page:
             self.inspector.refresh()
             self.checker.start()
@@ -583,6 +701,7 @@ class Window(QMainWindow):
             if other is not page and V.items(other.document.chip, "chips"):
                 other.document.refresh()
                 other.canvas.sync()
+                self.runbar.changed(other)
         self.checker.start()
 
     def _ask_which(self, page):
@@ -598,6 +717,7 @@ class Window(QMainWindow):
             if page.boxes is not None and now != page.boxes:
                 page.document.refresh()
                 page.canvas.sync()
+                self.runbar.changed(page)
                 self.checker.start()
             page.boxes = now
 
@@ -645,6 +765,7 @@ class Window(QMainWindow):
         if not self.document:
             return self.problem_title.setText("")
         found, notes = self.document.check()
+        self.runbar.refresh()
         self.problem_title.setText(f"Problems: {len(found) or 'none'}")
         self.panel_acts["problems"].setText(f"Problems ({len(found)})" if found else "Problems")
         here = os.path.normcase(os.path.abspath(self.document.path))
