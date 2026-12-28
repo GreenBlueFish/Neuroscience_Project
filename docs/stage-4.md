@@ -11,7 +11,7 @@ Stage 4 makes the columns you draw run. You press Run, watch the groups light up
 | Lighting up | A group glows by the share of its cells that just fired |
 | Seeing single cells | Open a group and see one dot per cell, with one cell’s connections at a time |
 | 3D view | No |
-| Changing something during a run | Values change right away. Adding or removing parts starts the run over |
+| Changing something during a run | Values change right away. Anything that needs a new network starts the run over |
 | Speed | You choose it compared with real life. It starts 100 times slower |
 | Going back | Drag back to any moment of the run, and carry on from there |
 | Pulse | 4 quick spikes at first, and every part of it can be changed |
@@ -20,7 +20,7 @@ Stage 4 makes the columns you draw run. You press Run, watch the groups light up
 | Saving | Every setting is saved with the drawing and in its checkpoints |
 | Dots for cells | In a grid |
 
-One thing in this spec is new to you: small columns fire far too much, so there is a switch that calms them. See Small columns.
+Small columns fire far too much on their own, which is why the calm switch exists. See Small columns.
 
 ## Scope
 
@@ -35,7 +35,7 @@ Stage 4 is for watching a network run. The engine from stage 2 does the simulati
 | Single cells and the connections of one cell | Real positions for cells, and wiring that depends on distance |
 | Sending a pulse into any group | Pictures or other data as input, stage 5 onwards |
 | First-order and higher thalamus, as drawn | Learning while running, stage 7 |
-| A switch that calms small columns | Switching a part off with one click, stage 7 |
+| A switch that calms small columns | Switching a part off with one click, a later stage |
 
 **Done means:** with the calm switch on, you send a pulse into the thalamus of `two-areas` and see it reach L4 first, then L2/3 and L5. This is checked over 20 pulses, because a single pulse sometimes dies out.
 
@@ -49,7 +49,7 @@ The canvas stays where it is, and three things join it:
 - **Spikes:** a chart under the drawing. It shares its place with the problems list, as two tabs.
 - **Cells:** a panel beside the canvas that shows the group you opened. It shares its place with the settings.
 
-Spikes and Cells join the **Panels** menu, so F11 still leaves only the drawing.
+Spikes and Cells join the **Panels** menu, so F11 leaves only the drawing and the buttons at the top.
 
 ## Running
 
@@ -61,11 +61,11 @@ Spikes and Cells join the **Panels** menu, so F11 still leaves only the drawing.
 | Start over | Back to 0 ms, with the same random numbers | Home |
 | Send pulse | Makes the selected group fire | P |
 
-Holding Space and dragging still moves the canvas, as in stage 3.
+Holding Space and dragging still moves the canvas, as in stage 3. None of these keys do anything while you are typing in a box.
 
 - **Speed:** compared with real life, starting at 100 times slower. At that speed, 10 ms of the network take one second. Drag the slider, or click the number and type your own, such as 1,000 times slower or real life. The far end is **As fast as possible**, which can be faster than life for a small network.
 - **Your own step:** the small arrow beside Step 1 ms lets you type another time. The button then says so, such as Step 5 ms. It cannot be shorter than one time step.
-- **Building first:** the engine picks every connection before the first step. That takes 0.1 s for 5,000 cells and about 50 s for full-size pd14. The window keeps working meanwhile, and you can cancel.
+- **Building first:** the engine picks every connection before the first step. That takes 0.1 s for 5,000 cells and about 50 s for full-size pd14. The window keeps working meanwhile, and you can cancel. If the network cannot fit in memory, Run says how much it needs.
 - **Same seed, same run:** starting over gives exactly the same spikes, until you change something.
 - **Problems:** a drawing with problems does not run. The first problem is shown instead.
 
@@ -73,8 +73,8 @@ Holding Space and dragging still moves the canvas, as in stage 3.
 
 | Change | What happens |
 | --- | --- |
-| Neuron settings, dendrite settings, weights, delays, background rate, stimulator size | Used from the next step on |
-| Number of cells, chance of connecting, neuron model, seed, step size, the calm switch, adding or removing anything except a probe or a recorder | The run starts over |
+| Neuron settings, dendrite settings, weights and delays between cells, background rate and weight, stimulator size and weight | Used from the next step on |
+| Everything else that changes the spikes: number of cells, chance of connecting, synapse shape, where a wire lands, neuron model, parts per cell, method, start voltage, seed, step size, stimulator timing, delays from a device, the calm switch, and adding or removing anything except a probe or a recorder | The run starts over |
 | Names, colours, positions, wire paths, notes, probes, recorders, speed, and everything in Run settings | Nothing, the run goes on |
 
 - **Settings with a spread:** each cell keeps its own place in the spread. A cell that was a little above the old mean ends up a little above the new one.
@@ -105,9 +105,9 @@ These settings are saved with the drawing. For input that repeats in every run, 
 | Brightness curve | Square root | Square root keeps quiet groups visible. Straight shows true proportions |
 | Rates averaged over | 10 ms | For the firing rate lines |
 | Save the network | On | Turn it off for long runs, such as machine learning |
-| Save every | 10 ms | Shorter makes going back quicker and uses more memory |
+| Save every | 10 ms | Shorter makes going back quicker, but the same number of saves then covers less time |
 | Keep the last | 100 saves | How many are kept before the oldest is dropped |
-| Spikes to keep with saving off | Last 1,000 ms | Older spikes are dropped, so a long run does not fill the memory |
+| Spikes to keep with saving off | Last 1,000 ms | Older spikes are dropped, so a long run does not fill the memory. It can be 0, which changes nothing in the run |
 | Run without drawing | Off | Skips the glow, dots and charts, and runs as fast as possible. The run bar still shows the time. Pausing draws the current moment |
 
 Each has a button to go back to its starting value. The window also shows how much memory the saves will take at the current size, as a fact and not a warning.
@@ -119,18 +119,18 @@ All of these belong to the open file, and so do the speed, the step time and the
 | What | Saved in |
 | --- | --- |
 | Anything that changes the spikes: calm switch, full size, seed, time step, and every setting of cells and wires | The network file, `name.col.json` |
-| How you watch it: speed, step time, pulse, brightness, fade, saving, and which panels are open | The layout file, `name.layout.json` |
+| How you watch it: speed, step time, pulse, and everything in Run settings | The layout file, `name.layout.json` |
 | Both of these | Every checkpoint |
-| The run list: pulses you sent and changes you made, with their times | The layout file for the latest run, and every checkpoint |
+| The run list: the drawing as the run began, then the pulses you sent and the changes you made, with their times | The layout file for the latest run, and every checkpoint |
 
-So opening a file, or going back to a checkpoint, brings back all its settings. The spikes of a run are not saved in stage 4, because they can be made again.
+So opening a file, or going back to a checkpoint, brings back all its settings. The app itself remembers which panels are open, as in stage 3. The spikes of a run are not saved in stage 4, because they can be made again.
 
 ### Repeating a run
 
-The app keeps a list of every pulse you send and every value you change while a network runs, with the time of each. **More → Repeat this run** starts over from the drawing as it was when that run began, and does the same things at the same times. You get exactly the same spikes.
+The app keeps a list of every pulse you send and every value you change while a network runs, with the time of each. **More → Repeat this run** starts over from the drawing as it was when that run began, and does the same things at the same times. You get exactly the same spikes, as long as the engine is the same version.
 
 - **From a checkpoint:** go back to it, then choose Repeat this run.
-- **After going back in time:** whatever came after that moment leaves the list too, as it is no longer part of the run.
+- **After going back in time:** whatever came after that moment leaves the list too, as it is no longer part of the run. If the drawing’s values have changed since that moment, the list gets those changes at that moment.
 - **Your drawing:** repeating sets it back to the start of the run. One undo brings your version back.
 - **Start over is different:** it uses the drawing as it is now, with no pulses and no changes along the way.
 
@@ -138,16 +138,16 @@ The app keeps a list of every pulse you send and every value you change while a 
 
 A small copy of a large column goes wild unless something makes up for the missing cells. Each cell in full-size pd14 gets thousands of inputs. Shrink the column and it gets far fewer, so the balance between excitation and inhibition is lost while the background stays just as strong.
 
-I ran pd14 at 2,000 cells for half a second to see how much this matters. Rates are spikes per second per cell:
+I ran pd14 at 2,000 cells for half a second, once with each setting, to see how much this matters. The full-size figures are from stage 2. Rates are spikes per second per cell:
 
-| Group | Full size, 77,169 cells | 2,000 cells today | 2,000 cells, calm switch on |
+| Group | Full size, 77,169 cells | 2,000 cells, calm switch off | 2,000 cells, calm switch on |
 | --- | --- | --- | --- |
 | L23.exc | 1.1 | 35 | 7.7 |
 | L4.exc | 4.5 | 78 | 4.7 |
 | L5.exc | 7.6 | 87 | 18.5 |
 | L6.exc | 1.1 | 104 | 1.5 |
 
-With today’s version every group would glow all the time and a pulse would be invisible.
+Without the switch every group would glow all the time and a pulse would be invisible.
 
 ### The switch
 
@@ -156,7 +156,7 @@ With today’s version every group would glow all the time and a pulse would be 
 - **Full size:** the settings of a column hold the number of cells to copy, such as 77,169 for pd14. Without that number the switch does nothing.
 - **One or all:** the switch in the run bar covers every column in the drawing. Each column also has its own in its settings.
 - **Flipping it:** the run starts over with the same seed, so you can compare calm and wild directly.
-- **Always visible:** the run bar says **Calm on** in colour or **Calm off** in grey, and never hides it. A column drawn as a box shows the same sign when it is calmed. Nothing pops up.
+- **Always visible:** the run bar says **Calm on** in colour or **Calm off** in grey, and never hides it. A column drawn as a box shows the same sign when it is calmed. If only some columns are calmed, the run bar says so. Nothing pops up.
 
 ### The note
 
@@ -176,10 +176,11 @@ A few double connections are normal. The published pd14 column allows them too, 
 
 ### Details
 
-- **How close it gets:** close to the real rates but not equal, and closer with more cells. At 8,000 cells, L23.exc is at 2.4.
-- **What it costs:** more connections. Building 2,000 cells takes about 1 s instead of almost nothing.
-- **On or off:** it is off everywhere until you turn it on, including in `two-areas`, whose columns grow from 500 to 2,000 cells. `two-areas` and `pd14` get their full size filled in, so the switch works right away. At full size it changes nothing.
-- **Other wiring rules:** a rule that allows each pair only one connection cannot exceed every cell connecting to every other. The settings then show how many inputs each cell really gets.
+- **How close it gets:** much closer than without it, but still off. At 2,000 cells L4 and L6 come close, while L2/3 fires about 7 times too much and L5 about 2.5 times. More cells help: at 8,000, L23.exc is at 2.4 and L5.exc at 7.7.
+- **What it costs:** more connections. Building 2,000 cells takes about 1 s instead of almost nothing, and the connections take about 120 MB.
+- **On or off:** it is off everywhere until you turn it on, including in `two-areas`, whose columns grow from 500 to 2,000 cells. Its first-order thalamus grows from 50 to 902 cells, the number in the published model, because 50 cannot wake L4. `two-areas` and `pd14` get their full size filled in, so the switch works right away. At full size it changes nothing.
+- **What it multiplies:** connections from the cells of a calmed column, including those to other columns and the thalamus. Background, stimulators and connections from the thalamus keep their own numbers.
+- **Other wiring rules:** pd14 uses random\_multi, which can connect a pair as often as needed. The rule random allows one connection per pair, so it stops when every cell connects to every other, and the settings show how many inputs each cell really gets. The remaining rules stay as they are.
 
 ## Groups that light up
 
@@ -236,7 +237,7 @@ Click a dot to ring that cell. Lines run to the cells it connects to, and a swit
 - **Everywhere else:** the wires on the canvas light up, with the number of partners in each group.
 - **Strength:** a thicker line is a stronger connection. Pointing at one shows its weight and delay.
 - **Double connections:** two cells can be connected more than once. That is one line, with the number on it.
-- **The cell itself:** its settings, voltage and last spikes are listed under the dots. You can change this one cell while it runs. That change is not saved in the file, and the app says so.
+- **The cell itself:** its settings, voltage and last spikes are listed under the dots. You can change this one cell while it runs. That change is not part of the drawing, and the app says so, but the run list has it, so repeating the run includes it. While you look back in time, the voltage shows only if a probe recorded it.
 
 All the connections of a whole group are never drawn together. In full-size pd14 there are about 300 million, which would be a solid block of colour.
 
@@ -260,7 +261,7 @@ The engine saves the whole network every 10 ms and keeps the last 100 saves, whi
 
 Cells with dendrites need more, as each part has a voltage of its own. With saving on, spikes are kept for the whole run.
 
-**With saving off,** the run uses no memory for saves and does not stop to make them. Only the last 1,000 ms of spikes are kept, or as much as you choose in Run settings. You can drag back and look within that part. Carrying on from an earlier moment replays from the start, so it takes as long as the run took.
+**With saving off,** the run keeps only its starting state and does not stop to make saves. Only the last 1,000 ms of spikes are kept, or as much as you choose in Run settings. You can drag back and look within that part. Carrying on from an earlier moment replays from the start, so it takes as long as the run took.
 
 ## How it is built
 
@@ -296,7 +297,7 @@ In words:
 ### Additions to earlier stages
 
 - **Engine:** the spikes since a given step, the connections of one cell in either direction, probes added during a run, new values for a setting with a spread, running with saving off, dropping old spikes, and building that leaves the window free and can be cancelled. This becomes engine 0.2.0, with a new download.
-- **File format:** the layout file gets the settings for watching and the run list, and a column gets two new fields, its full size and **Calm small columns**. Older files still open and run as before.
+- **File format:** the layout file gets the settings for watching and the run list, and a column or a box gets two new fields, its full size and **Calm small columns**. Older files still open and run as before.
 - **Going faster later:** the runner only asks the engine for steps. The long-run update can use the same engine without a window.
 
 ### New files
@@ -335,7 +336,7 @@ workbench/
 ### 3. Groups that light up
 
 - 3.1 The brightness of a group SHALL follow the share of its cells that just fired, by the rule in this spec.
-- 3.2 Every spike SHALL count in at least one picture.
+- 3.2 WHILE drawing is on, every spike SHALL count in at least one picture.
 - 3.3 A column shown as a box SHALL show each of its layers.
 - 3.4 WHEN the user opens a box during a run, the app SHALL show that copy and SHALL NOT let it be edited there.
 - 3.5 WHEN the brightness, fade or curve is changed, the canvas SHALL follow at once, without starting over.
@@ -357,7 +358,7 @@ workbench/
 ### 6. Going back in time
 
 - 6.1 WHEN the marker is dragged, the groups and dots SHALL show what they showed at that moment.
-- 6.2 WHEN the user runs from an earlier moment without changing anything, the spikes SHALL be the same as before.
+- 6.2 WHEN the user runs from an earlier moment, and no value was changed and no pulse was sent since then, the spikes SHALL be the same as before.
 - 6.3 Going back SHALL NOT change the drawing.
 - 6.4 WHEN the user runs from an earlier moment, the network SHALL use the values the drawing has now.
 - 6.5 The user SHALL be able to change how often the network is saved and how many saves are kept, and to turn saving off.
@@ -366,7 +367,7 @@ workbench/
 
 ### 7. Small columns
 
-- 7.1 WHERE **Calm small columns** is on and a full size is given, each cell SHALL get on average as many inputs as in a column of that size.
+- 7.1 WHERE **Calm small columns** is on and a full size is given, each cell SHALL get on average as many inputs from that column as at its full size.
 - 7.2 WHERE it is off, a file SHALL give exactly the same spikes as before stage 4.
 - 7.3 IF a wiring rule cannot give that many inputs, THEN the settings SHALL show how many each cell gets.
 - 7.4 WHEN the switch is flipped, the run SHALL start over with the same seed.
@@ -404,16 +405,16 @@ All of these run on Windows and Linux on GitHub, with no screen attached.
 | Random clicking | Random clicks, edits, runs and jumps in time never cause an error |
 | Pictures | A run of each example is drawn to images, and I look at each one |
 
-**Why the pulse test averages.** I sent pulses into a 2,000-cell pd14 with a small thalamus, from 16 different starts. One spike per thalamus cell got through to L4, L2/3 and L5 in 4 of 16. Four quick spikes got through in 10 of 16. When it does get through, L4 fires about 3.6 ms after the pulse starts, L2/3 at 4.6 ms and L5 at 5.7 ms.
+**Why the pulse test averages.** I sent pulses into a 2,000-cell pd14 with a small thalamus, from 16 different starts. I call a pulse through when at least 30% of the cells in each of L4, L2/3 and L5 fire. One spike per thalamus cell got through in 4 of 16. Four quick spikes got through in 10 of 16. When it did, half of L4’s spikes had come by 3.6 ms after the pulse started, L2/3’s by 4.6 ms and L5’s by 5.7 ms. In two-areas itself, with 902 thalamus cells, four quick spikes got through in 8 of 12. With its present 50 thalamus cells, none of 12 did.
 
-So you will sometimes send a pulse and see it die out. That is how this network behaves: a pulse that lands just after a burst finds the inhibition still strong.
+So you will sometimes send a pulse and see it die out. That is how this network behaves, not a fault in the app. The likely reason is that a pulse landing just after a burst finds the inhibition still strong.
 
 ## Tasks
 
 1. The engine additions, then the switch **Calm small columns**, and check both against stage 2’s tests. *Requirement 7*
 2. The runner: build, run, pause, step, speed, start over and saving settings, with no window. *Requirements 1 and 8*
 3. Changes during a run, pulses, and repeating a run. *Requirements 2 and 8*
-4. The run bar, the Run settings window, the calm sign and its note and the glow, for groups and for boxes. *Requirements 3 and 7*
+4. The run bar, the Run settings window, the calm sign, its note, and the glow, for groups and for boxes. *Requirements 3 and 7*
 5. The spike chart, rates and voltages. *Requirement 4*
 6. Going back in time. *Requirement 6*
 7. Cells and the connections of one cell. *Requirement 5*
@@ -422,7 +423,7 @@ So you will sometimes send a pulse and see it die out. That is how this network 
 
 You can watch groups glow after task 4 and open single cells after task 7.
 
-**What you will need to do:** publish engine 0.2.0 and install it, about 3 minutes, the same two commands as last time. Everything else reaches your laptop by itself.
+**What you will need to do:** publish engine 0.2.0 and install it, about 3 minutes. The commands are the same as last time with the new version number, and I give them to you ready to paste. You need this before you can run anything, so I will ask as soon as the engine is ready. I put everything else on your laptop.
 
 ## Your answers
 
