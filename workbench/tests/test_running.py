@@ -41,7 +41,7 @@ def until(window, when, seconds=30):
 
 def rest(window):
     """Until every job is done and the window has shown it."""
-    window.page.live.runner.wait()
+    window.runbar.live.runner.wait()
     window.runbar.tick()
     settle(window)
 

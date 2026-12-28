@@ -245,6 +245,7 @@ Every spike is a dot. Time runs from left to right, and each group has its own b
 - **Rates:** a switch turns the dots into a line of spikes per second for each group, averaged over 10 ms. You can change the 10 ms.
 - **Zooming:** the wheel zooms in time, just as on the canvas. The chart follows the present until you move it yourself.
 - **Clicking a spike:** opens that group in Cells, at that moment, with the cell ringed.
+- **Several at once:** **New window** opens the groups shown now in a window of their own. Open as many as you like. Each keeps its groups and its own zoom, and all follow the same run.
 
 ### Voltages
 

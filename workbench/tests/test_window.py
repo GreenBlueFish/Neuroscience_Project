@@ -55,9 +55,9 @@ class Hand:
         self.press(spot, keys)
         self.release(spot, keys)
 
-    def double(self, spot):
-        self.click(spot)
-        self.send(QMouseEvent.Type.MouseButtonDblClick, spot)
+    def double(self, spot, keys=NONE):
+        self.click(spot, keys)
+        self.send(QMouseEvent.Type.MouseButtonDblClick, spot, keys=keys)
         self.release(spot)
 
     def drag(self, a, b, keys=NONE, steps=6, button=LEFT):

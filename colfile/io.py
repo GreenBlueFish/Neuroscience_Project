@@ -62,11 +62,11 @@ def read_canvas(chip_path):
     `positions` is {id: [x, y]}, `bends` is {wire: [[x, y], ...]} for wires shaped
     by hand, `heights` is {layer: height} for layers taller than usual, `colors` is
     {item: colour name} for parts and wires given a colour, and `watch` is how the app shows
-    a run, as {setting: value}.
+    a run, as {setting: value}. `run` is what was done in the latest run, for repeating it.
     """
     path = layout_path(chip_path)
     data = load(path) if path.exists() else {}
-    canvas = {key: data.get(key, {}) for key in ("positions", "bends", "heights", "colors", "watch")}
+    canvas = {key: data.get(key, {}) for key in ("positions", "bends", "heights", "colors", "watch", "run")}
     number = lambda v: type(v) in (int, float)
     point = lambda v: isinstance(v, list) and len(v) == 2 and all(map(number, v))
     line = lambda v: isinstance(v, list) and all(map(point, v))
@@ -74,7 +74,8 @@ def read_canvas(chip_path):
                              ("bends", line, "Each wire needs a list of [x, y] points."),
                              ("heights", number, "Each height must be a number."),
                              ("colors", lambda v: isinstance(v, str), "Each colour must be a name."),
-                             ("watch", lambda v: True, "These must be settings by name.")):
+                             ("watch", lambda v: True, "These must be settings by name."),
+                             ("run", lambda v: True, "This must hold a run.")):
         if not isinstance(canvas[key], dict) or not all(map(fits, canvas[key].values())):
             raise ChipError([Problem("E05", str(path), key, words)])
     return canvas
@@ -82,7 +83,7 @@ def read_canvas(chip_path):
 
 def save_canvas(canvas, chip_path):
     """Write what `read_canvas` gives. Empty tables are left out, except for positions."""
-    extra = {key: canvas[key] for key in ("bends", "heights", "colors", "watch") if canvas.get(key)}
+    extra = {key: canvas[key] for key in ("bends", "heights", "colors", "watch", "run") if canvas.get(key)}
     _write({"format": FORMAT, "positions": canvas.get("positions", {})} | extra, layout_path(chip_path))
 
 

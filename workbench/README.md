@@ -1,8 +1,7 @@
 # workbench
 
 The window where you draw cortical columns, run them and watch them. `docs/stage-3.md` and
-`docs/stage-4.md` say what everything should do and why. Looking back in time, single cells,
-voltages, repeating a run and exporting are still to come.
+`docs/stage-4.md` say what everything should do and why.
 
 ## Install and start
 
@@ -35,6 +34,19 @@ to install that.
 4. Change the weight of a wire while it runs. Most values are used at once. The others start the run
    over, and the bar at the bottom says why.
 
+## Looking closer
+
+- **Back in time:** drag along the times under the spike chart. Press Run to carry on from there, with
+  the values the drawing has now.
+- **Single cells:** double-click a group. Shift and double-click puts a second one beside it. Click a
+  dot to see what that cell connects to, or click a spike to go straight to its cell and moment.
+- **Voltages:** click a cell and press **Add a probe here**.
+- **Several charts:** **New window**, above the spike chart, opens the groups shown there in a window
+  of their own. Open as many as you like. Each has its own zoom, and all follow the same run.
+- **Inside a column:** double-click a box during a run.
+- **More, Repeat this run:** does the last run again with every pulse and change at the same time.
+- **More, Export spikes:** writes a NumPy file or a table for programs of your own.
+
 **More**, **Run settings** holds everything you rarely need, such as how fast a light fades and how
 often the network is saved.
 
@@ -60,7 +72,7 @@ often the network is saved.
 | Select everything a box touches | Drag it from right to left |
 | Start a box on top of a wire or a cell | Hold Ctrl and drag |
 | Add one more to the selection | Hold Ctrl or Shift and click |
-| Put a panel away, or bring it back | **Panels**, or Ctrl+1 to Ctrl+4. The problems box can also be dragged down |
+| Put a panel away, or bring it back | **Panels**, or Ctrl+1 to Ctrl+5. The problems box can also be dragged down |
 | See only the drawing | F11 |
 | Move a part without it clicking into line | Hold Shift |
 | Delete, undo, redo | Delete, Ctrl+Z, Ctrl+Y |
@@ -70,7 +82,8 @@ often the network is saved.
 | Run or pause | Tap the space bar |
 | One step, or a longer one | Right arrow, or Shift and right arrow |
 | Start over, or send a pulse | Home, or P |
-| Zoom the spike chart in time, or look back | Turn the wheel over it, or drag it. Double-click follows the present again |
+| Zoom the spike chart in time, or move it | Turn the wheel over it, or drag it. Double-click follows the present again |
+| See the cells of a group | Double-click it. With Shift, beside the one that is open |
 
 Wires that leave the same part share a path, with a dot where they branch. Blue wires excite and
 red ones inhibit, unless you choose otherwise under **Wires**. Wires that arrive get evenly spaced
@@ -91,7 +104,8 @@ should move, or the other way round, choose under **More**, **Scrolling**.
 | `checkpoints.py` | Keeps, lists and brings back checkpoints. No window code |
 | `runner.py` | Runs the engine on a thread of its own, so the window never waits. No window code |
 | `activity.py` | From spikes to brightness, and the settings for watching. No window code |
-| `runbar.py`, `spikes.py` | The run bar with its settings, and the spike chart |
+| `repeat.py`, `export.py` | The list of what was done in a run, and spikes to a file. No window code |
+| `runbar.py`, `spikes.py`, `cells.py` | The run bar with its settings, the spike charts, and single cells |
 | `canvas.py` | Draws, and handles the mouse |
 | `symbols.py`, `theme.py` | One small drawing per kind of part, and the colours |
 | `inspector.py` | The settings, built from the tables in `colfile/fields.py` |

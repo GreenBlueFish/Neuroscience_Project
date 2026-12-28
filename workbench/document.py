@@ -18,7 +18,7 @@ from colfile.network import COPY, Network
 
 from . import view as V
 
-DRAWING = ("positions", "bends", "heights", "colors", "watch")       # what the layout file holds
+DRAWING = ("positions", "bends", "heights", "colors", "watch", "run")       # what the layout file holds
 WHOLE = ("Go back", "Load the changed file")        # steps that bring back everything, also how it is watched
 GONE = object()         # setting a value to GONE removes it
 
@@ -80,6 +80,7 @@ class Document:
         self.watchers = []
         self.library = V.Library()
         self._step = None
+        self.locked = False                     # only for looking, as inside a box during a run
         self._saved = self.state
         self._stamp = self._look()
         self._view = self._checked = (None, None)
@@ -180,7 +181,7 @@ class Document:
         if value is GONE and get(self.state, path, GONE) is GONE:
             return
         old = get(self.state, path, GONE)
-        if old is value or (old == value and type(old) is type(value)):
+        if self.locked or old is value or (old == value and type(old) is type(value)):
             return
         with self.step("Change"):
             self.state = put(self.state, tuple(path), value)
@@ -199,8 +200,9 @@ class Document:
         if take:
             label, state = take.pop()
             before = self.state
-            if label not in WHOLE and state["watch"] != before["watch"]:      # how you watch a run is not an edit, so it is not undone
-                state = state | {"watch": before["watch"]}
+            for key in ("watch", "run"):        # how you watch a run, and what you did in it, are not edits
+                if label not in WHOLE and state[key] is not before[key]:
+                    state = state | {key: before[key]}
             give.append((label, before))
             self.state = state
             self._tell(before)
@@ -211,6 +213,32 @@ class Document:
         if now != self.state["watch"]:
             before, self.state = self.state, self.state | {"watch": now}
             self._tell(before)
+
+    def record(self, run):
+        """Keep the list of what was done in a run. Not a step to undo."""
+        if run != self.state["run"]:
+            before, self.state = self.state, self.state | {"run": run}
+            self._tell(before)
+
+    def follow(self, chip):
+        """Take over a drawing while a run is repeated. One undo still brings back what was there before."""
+        before, self.state = self.state, self.state | {"chip": chip}
+        self._tell(before)
+
+    def add_probe(self, on, cell):
+        """A probe on one cell, near its group or its box."""
+        with self.step("Add a probe"):
+            self.settle()
+            name, view = self.free_name("probe"), self.view
+            part = view.parts.get(on) or view.parts.get(on.partition("/")[0])
+            self._add("devices", {"id": name, "kind": "probe", "on": on, "cell": cell})
+            if part:
+                x, y = part.rect[2] + 70, part.y - 20
+                taken = [p for p in view.parts.values()]
+                while any(abs(p.x - x) < 50 and abs(p.y - y) < 50 for p in taken):
+                    y += 60
+                self.set(("positions", name), [round(x, 1), round(y, 1)])
+            return name
 
     def calm_columns(self):
         """{path of a column: is it calmed}, for every column in the drawing. "" is the drawing itself."""

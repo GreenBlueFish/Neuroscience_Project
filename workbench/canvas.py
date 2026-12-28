@@ -76,7 +76,7 @@ class LineItem(QGraphicsItem):
         scale = option.levelOfDetailFromTransform(painter.worldTransform())
         c, line = self.canvas, self.line
         chosen = line.key in c.selection
-        lit = line.key in c.lit
+        lit = line.key in c.lit or line.key in c.partners
         if c.only and not lit and not c.live:
             return
         chosen = chosen and len(c.selection) == 1       # with more, each keeps its own colour
@@ -150,6 +150,7 @@ class Canvas(QGraphicsView):
     chosen = Signal()               # the selection changed
     said = Signal(str)              # a sentence for the status bar
     opened = Signal(str)            # a chip was double-clicked
+    asked_cells = Signal(str, bool) # a group was double-clicked, and whether to put it beside the one that is open
     asked_split = Signal(str)       # a layer that needs names for its sublayers
     asked_run = Signal(str)         # a key of the run bar: run, step, long, start or pulse
 
@@ -179,6 +180,8 @@ class Canvas(QGraphicsView):
         self.lights = {}                # box -> {layer: how lit it is}
         self.calmed = set()             # boxes that hold a calmed column
         self.about = None               # gives words about a part during a run
+        self.partners = {}              # line key -> how many cells the ringed one reaches through it
+        self.looking = False            # frozen, but groups can be selected and the run can be used
         self.frozen = False             # only for looking, as with an old checkpoint
         self.items_of = {}                          # part key -> its item, as lines_of has for lines
         self.drawn = {}                             # key -> the Part as it is on the screen
@@ -795,6 +798,13 @@ class Canvas(QGraphicsView):
         self.setFocus()
         where, pixel = self.scene_point(event.position()), event.position()
         self.mouse = where
+        if self.looking and event.button() == Qt.MouseButton.LeftButton and not self.space:
+            key = self.part_at(where)
+            more = bool(event.modifiers() & (Qt.KeyboardModifier.ShiftModifier | Qt.KeyboardModifier.ControlModifier))
+            if key or not more:
+                self.choose(key, more)
+            if key:
+                return
         if event.button() == Qt.MouseButton.MiddleButton or \
                 ((self.space or self.frozen) and event.button() == Qt.MouseButton.LeftButton):
             self.under, self.tool = self.tool, Pan(self, pixel)
@@ -850,16 +860,18 @@ class Canvas(QGraphicsView):
 
     def mouseDoubleClickEvent(self, event):
         where = self.scene_point(event.position())
-        if isinstance(self.tool, HandWire) or event.button() != Qt.MouseButton.LeftButton or self.frozen \
-                or self.dot_at(where):
+        if isinstance(self.tool, HandWire) or event.button() != Qt.MouseButton.LeftButton \
+                or self.frozen and not self.looking or not self.frozen and self.dot_at(where):
             return self.mousePressEvent(event)
         key = self.part_at(where)
         if key:
             if self.part(key).group == "chip":
                 self.opened.emit(self.part(key).id)
+            elif self.part(key).group == "cell":
+                self.asked_cells.emit(key, bool(event.modifiers() & Qt.KeyboardModifier.ShiftModifier))
             return
         line = self.line_at(where)
-        if line:
+        if line and not self.frozen:
             self.toggle_bend(where, *line)
 
     def toggle_bend(self, where, key, piece, bend):
@@ -891,7 +903,7 @@ class Canvas(QGraphicsView):
         elif key == Qt.Key.Key_F and plain:
             self.ready = True
             self.fit()
-        elif not self.frozen and (key, keys & ~Qt.KeyboardModifier.KeypadModifier) in RUN_KEYS:
+        elif (self.looking or not self.frozen) and (key, keys & ~Qt.KeyboardModifier.KeypadModifier) in RUN_KEYS:
             self.asked_run.emit(RUN_KEYS[key, keys & ~Qt.KeyboardModifier.KeypadModifier])
         else:
             super().keyPressEvent(event)
@@ -901,7 +913,7 @@ class Canvas(QGraphicsView):
             self.space = False
             if not isinstance(self.tool, Pan):
                 self.viewport().unsetCursor()
-            if self.tapped and not self.frozen:
+            if self.tapped and (self.looking or not self.frozen):
                 self.asked_run.emit("run")
             self.tapped = False
         super().keyReleaseEvent(event)
@@ -990,6 +1002,8 @@ class Canvas(QGraphicsView):
 
     def paste(self, where=None):
         """Add what is on the clipboard, beside the original or with its middle at `where`."""
+        if self.frozen:
+            return
         try:
             new = self.document.paste(QGuiApplication.clipboard().text(), at=where and where.x())
         except Refused as error:
@@ -1029,6 +1043,8 @@ class Canvas(QGraphicsView):
 
     def place(self, kind, where):
         """Drop a new part. The place is a point on the canvas."""
+        if self.frozen:
+            return
         add = self.document.add_device if kind in ("background", "stimulator", "recorder", "probe") \
             else self.document.add_cell
         key = add(kind, where.x(), where.y())
@@ -1052,7 +1068,7 @@ class Canvas(QGraphicsView):
     # -- dragging in from the parts list ----------------------------------------------------
 
     def dragEnterEvent(self, event):
-        if event.mimeData().hasFormat(PART_DATA):
+        if event.mimeData().hasFormat(PART_DATA) and not self.frozen:
             kind = bytes(event.mimeData().data(PART_DATA)).decode()
             self.dragging = kind
             if kind not in ("background", "stimulator", "recorder", "probe"):
@@ -1161,6 +1177,20 @@ class Canvas(QGraphicsView):
             symbols.draw(painter, V.Part("", "", group, self.dragging, "", 0, 0, stem=self.dragging == "pyramidal"),
                          self.theme, scale)
 
+    def _say_partners(self, painter):
+        """On each wire, how many cells the ringed cell reaches through it."""
+        for key, count in self.partners.items():
+            item = self.lines_of.get(key)
+            if item and len(item.points) > 1:
+                spot, words = self.viewportTransform().map(QPointF(*middle(item.points))), f"{count:,}"
+                wide = painter.fontMetrics().horizontalAdvance(words) + 10
+                box = QRectF(spot.x() - wide / 2, spot.y() - 9, wide, 18)
+                painter.setPen(QPen(self.theme.color("accent"), 1))
+                painter.setBrush(self.theme.color("panel"))
+                painter.drawRoundedRect(box, 9, 9)
+                painter.setPen(self.theme.color("ink"))
+                painter.drawText(box, Qt.AlignmentFlag.AlignCenter, words)
+
     def _say_about(self, painter):
         """How much the group under the mouse fires."""
         part = self.part(self.hover) if self.live and self.about and self.hover and not self.tool else None
@@ -1182,6 +1212,7 @@ class Canvas(QGraphicsView):
         font.setPixelSize(12)
         painter.setFont(font)
         self._say_about(painter)
+        self._say_partners(painter)
         bands = self.ghosts or self.document.view.bands
         width = self.viewport().width()
         to = self.viewportTransform()

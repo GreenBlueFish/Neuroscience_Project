@@ -11,6 +11,7 @@ import threading
 import time
 import traceback
 from collections import deque
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import numpy as np
@@ -26,6 +27,29 @@ NO_ENGINE = ("Running needs the engine, version 0.2.0 or newer. Publish or insta
 
 class Cancelled(Exception):
     pass
+
+
+@dataclass
+class Event:
+    """One thing that was done to a running network. It happens before the step after `step`."""
+    step: int
+    kind: str                   # pulse, change or cell
+    data: tuple = ()            # (group, spikes, every, share), or (group, cell, values)
+    flat: object = None         # for a change: the network from then on
+    chip: object = None         # and its drawing
+    repeated: bool = False      # done by repeating an earlier run
+
+
+@dataclass
+class Log:
+    """A run: the drawing it began with, and everything done to it since."""
+    flat: object
+    chip: object
+    h: float
+    events: list = field(default_factory=list)
+
+    def flat_at(self, step):
+        return next((e.flat for e in reversed(self.events) if e.kind == "change" and e.step <= step), self.flat)
 
 
 def find_engine():
@@ -75,8 +99,17 @@ class Runner:
         self.notice = ""                        # what made it start over
         self.run = 0                            # goes up each time a run starts at 0 ms
         self.took = 0.0                         # seconds of the last build
+        self.log = None                         # what was done in this run, for repeating it
+        self.version = 0                        # goes up whenever the log is different
+        self.traces = {}                        # probe -> (the time before its first row, rows of voltages)
+        self.watched = None                     # (group, cell) whose values are wanted
+        self.cell_now = None                    # and those values, as (group, cell, time, voltages, settings)
+        self.found = None                       # ((group, cell, incoming), what it connects to)
+        self.rewinding = False
         self._pulses = []                       # (step, path, cells) that are still to come
-        self._new = []
+        self._script = deque()                  # events of an earlier run that are still to be repeated
+        self._new, self._cut = [], None
+        self._look_at = 0.0                     # when to fetch voltages again
         self._jobs, self._bell = deque(), threading.Condition()
         self._stop = self._closed = False
         self._begin = self._passed = self._chunk = 0
@@ -86,25 +119,52 @@ class Runner:
 
     # -- called by the window ------------------------------------------------------
 
-    def play(self, flat):
-        self._do(self._play, flat)
+    # `flat` is the network as the engine wants it, and `chip` the drawing it was made from.
+
+    def play(self, flat, chip=None):
+        self._do(self._play, flat, chip)
 
     def pause(self):
         self._stop = True                       # also takes back a build that is still going
         self._do(self._pause)
 
-    def step(self, flat, ms=0):
+    def step(self, flat, ms=0, chip=None):
         """Forward by this many ms, or by one step."""
-        self._do(self._some, flat, ms)
+        self._do(self._some, flat, chip, ms)
 
-    def start_over(self, flat):
-        self._do(self._restart, flat)
+    def start_over(self, flat, chip=None):
+        self._do(self._restart, flat, chip)
 
-    def change(self, flat):
-        self._do(self._change, flat)
+    def change(self, flat, chip=None):
+        self._do(self._by_hand, self._change, flat, chip)
 
-    def pulse(self, flat, path, spikes, every, share):
-        self._do(self._pulse, flat, path, spikes, every, share)
+    def pulse(self, flat, path, spikes, every, share, chip=None):
+        self._do(self._by_hand, self._send, flat, chip, path, spikes, every, share)
+
+    def set_cell(self, path, cell, values):
+        """Give one cell other values, in the running network only."""
+        self._do(self._by_hand, self._set_cell, path, cell, values)
+
+    def back(self, ms, flat, chip=None):
+        """Return to an earlier moment, and carry on from there with the values of `flat`."""
+        self._do(self._by_hand, self._back, ms, flat, chip)
+
+    def repeat(self, flat, chip, events, play=True):
+        """Start over from this network, and do the same things at the same times."""
+        self._do(self._repeat, flat, chip, events, play)
+
+    def forget(self):
+        """Drop the network and its list, because the whole drawing was replaced."""
+        self._stop = True
+        self._do(self._drop)
+
+    def partners(self, flat, path, cell, incoming, chip=None):
+        """Find what a cell connects to. The answer comes in `found`."""
+        self._do(self._partners, flat, chip, path, cell, incoming)
+
+    def watch_cell(self, path=None, cell=0):
+        """Keep `cell_now` up to date with this cell, or with none."""
+        self._do(self._watch_cell, path and (path, cell))
 
     def set_speed(self, slower):
         self._do(self._set_speed, slower)
@@ -115,19 +175,27 @@ class Runner:
         self._do(self._set_saving, (every, keep, spikes))
 
     def take(self):
-        """What is new since the last call: (run, time, spikes by group, network), all of one moment.
+        """What is new since the last call: (run, time, spikes by group, network, cut), all of one moment.
 
-        The network is None when there is none yet.
+        The network is None when there is none yet. `cut` is the moment the run went back to, or
+        None. Spikes after it are no longer part of the run, except for the new ones given here.
         """
         with self._bell:
             new, self._new = self._new, []
             run, now, flat = self.run, self.time, self.shown
+            cut, self._cut = self._cut, None
         spikes = {}
         for some in new:
             for group, pair in some.items():
                 spikes.setdefault(group, []).append(pair)
         return run, now, {group: tuple(np.concatenate(x) for x in zip(*pairs)) for group, pairs in spikes.items()}, \
-            flat
+            flat, cut
+
+    def list_events(self):
+        """(version, the log with a list of its own), or None in place of the log."""
+        with self._bell:
+            log = self.log
+            return self.version, log and Log(log.flat, log.chip, log.h, list(log.events))
 
     def wait(self, seconds=60):
         """Until every job so far is done. For the tests, and before closing."""
@@ -168,7 +236,7 @@ class Runner:
                 self.error = str(error) or type(error).__name__
                 if self.building or job is self._advance:
                     self._forget()
-                self.building = False
+                self.building = self.rewinding = False
         self.net = None
 
     def _nap(self):
@@ -209,10 +277,12 @@ class Runner:
     def _run(self, steps):
         """Some steps, but only up to the next pulse. Returns how many."""
         now = round(self.net.time / self.h)
+        while self._script and self._script[0].step <= now:
+            self._redo(self._script.popleft())
         for step, path, cells in [p for p in self._pulses if p[0] <= now]:
             self.net[path].fire(cells)
         self._pulses = [p for p in self._pulses if p[0] > now]
-        steps = min([steps, *(p[0] - now for p in self._pulses)])
+        steps = min([steps, *(p[0] - now for p in self._pulses), *(e.step - now for e in list(self._script)[:1])])
         if self.saving[2] is not None:          # stop just before the engine drops old spikes, to pick them up
             left = -(now + 1) % TIDY_EVERY
             steps = min(steps, left or 1)
@@ -226,6 +296,30 @@ class Runner:
         with self._bell:
             self._new.append(new)
             self.time, self.kept_from = net.time, net.kept_from
+        self._look()
+
+    def _look(self, now=False):
+        """Fetch probe voltages and the values of the watched cell, but never spend much time on it."""
+        begin = time.perf_counter()
+        if self.net is None or not now and begin < self._look_at:
+            return
+        traces = {}
+        for d in self.flat["devices"]:
+            if d["kind"] == "probe" and d["path"] in self.net._plan.probes:
+                probe = self.net[d["path"]]
+                rows = probe.v
+                traces[d["path"]] = round(self.net.time - len(rows) * self.h, 9), rows
+        self.traces = traces
+        if self.watched:
+            path, cell = self.watched
+            try:
+                group = self.net[path]
+                p = group._members[0]
+                self.cell_now = path, cell, self.net.time, group.parts_v[cell], \
+                    {name: float(getattr(group, name)[cell]) for name in (*p.variables[1:], *p.settings)}
+            except (KeyError, IndexError, ValueError):
+                self.cell_now = None
+        self._look_at = begin + max(0.04, 12 * (time.perf_counter() - begin))
 
     # -- the jobs ----------------------------------------------------------------------
 
@@ -233,24 +327,46 @@ class Runner:
         """Leave no network, so the next Run builds one."""
         self.net = self.made_from = None
         self.playing = self.building = False
-        self._begin_run()
+        self._begin_run(None, None)
 
-    def _begin_run(self):
+    def _drop(self):
+        self._pause()
+        self._forget()
+
+    def _begin_run(self, flat, chip):
         with self._bell:
             self.run += 1
-            self._new, self.time, self.kept_from = [], 0.0, 0.0
-            self.shown = self.flat if self.net else None
-        self._pulses = []
+            self._new, self._cut, self.time, self.kept_from = [], None, 0.0, 0.0
+            self.shown = flat if self.net else None
+            self.log = Log(flat, chip, self.h) if self.net else None
+            self.version += 1
+        self._pulses, self.traces, self.cell_now, self.found = [], {}, None, None
+        self._script.clear()
+        self._look(now=True)
 
-    def _need(self, flat):
+    def _note(self, event):
+        with self._bell:
+            if event.kind == "change" and not event.step and not self.log.events:
+                self.log.flat, self.log.chip = event.flat, event.chip       # the run has not begun yet
+            else:
+                self.log.events.append(event)
+            self.version += 1
+
+    def _by_hand(self, job, *args):
+        """The user does something, so what was still to be repeated is dropped."""
+        if job != self._change or self.net and args[0] != self.flat:
+            self._script.clear()
+        job(*args)
+
+    def _need(self, flat, chip):
         if self.net is None:
-            self._build(flat)
+            self._build(flat, chip)
         elif flat != self.flat:
-            self._change(flat)
+            self._by_hand(self._change, flat, chip)
             if self.net is None:
-                self._build(flat)
+                self._build(flat, chip)
 
-    def _build(self, flat):
+    def _build(self, flat, chip):
         engine = find_engine()
         if engine is None:
             raise RuntimeError(NO_ENGINE)
@@ -277,10 +393,10 @@ class Runner:
         self.net, self.flat, self.made_from, self.h = net, flat, copy.deepcopy(flat), net.h
         self._chunk = 1
         self.building = False
-        self._begin_run()
+        self._begin_run(flat, chip)
 
-    def _play(self, flat):
-        self._need(flat)
+    def _play(self, flat, chip):
+        self._need(flat, chip)
         self.error, self.playing, self._stop = "", True, False
         self._pace()
 
@@ -291,33 +407,33 @@ class Runner:
     def _pause(self):
         self.playing, self._stop = False, False
         self.speed = None
+        self._look(now=True)
 
-    def _some(self, flat, ms):
+    def _some(self, flat, chip, ms):
         self._pause()
-        self._need(flat)
+        self._need(flat, chip)
         self.error, left = "", max(1, round(ms / self.h))
         while left and not self._stop:
             left -= self._run(min(left, 100))
+        self._look(now=True)
 
-    def _restart(self, flat):
+    def _restart(self, flat, chip):
         self._pause()
         self.error = self.notice = ""
-        if self.net is None:
-            return self._begin_run()
-        if self._starts_differently(flat):
+        if self.net is None or self._starts_differently(flat):
             return self._forget()
-        if self.net.time:
+        if self.net.time or self.net.edits:
             self.net.back(self.net.time)
-        self._begin_run()
         if self.net.update(flat):
             return self._forget()
         self.flat = flat
+        self._begin_run(flat, chip)
 
     def _starts_differently(self, flat):
         """Neuron settings can change where a run starts, so for those a new network is needed."""
         return self.made_from["populations"] != flat["populations"]
 
-    def _change(self, flat):
+    def _change(self, flat, chip, repeated=False):
         if self.net is None or flat == self.flat:
             return
         was = self.playing
@@ -325,23 +441,103 @@ class Runner:
             self.net.update(flat)
         if not reason:
             self.flat = flat
-            return
+            with self._bell:
+                self.shown = flat
+            self._note(Event(round(self.net.time / self.h), "change", (), flat, chip, repeated))
+            return self._look(now=True)
         quick = self.took < QUICK
         self._forget()
         self.notice = reason
         if was and quick:
-            self._play(flat)
+            self._play(flat, chip)
 
-    def _pulse(self, flat, path, spikes, every, share):
-        self._need(flat)
+    def _send(self, flat, chip, path, spikes, every, share):
+        self._need(flat, chip)
         self.error = ""
-        count = self.net[path].cells
-        now = max(1, round(self.net.time / self.h))     # never at 0 ms, so that starting over drops it
+        self._pulse(Event(round(self.net.time / self.h), "pulse", (path, spikes, every, share)))
+
+    def _pulse(self, event):
+        self.net[event.data[0]]                         # says so if there is no such group
+        self._pulses += self._shots(event)
+        self._note(event)
+
+    def _shots(self, event):
+        """The moments at which a pulse makes cells fire. The same pulse always gives the same ones."""
+        path, spikes, every, share = event.data
+        count, now = self.net[path].cells, max(1, event.step)       # never at 0 ms, so starting over drops it
         some = round(count * share / 100)
         cells = None if some >= count else \
-            np.sort(np.random.default_rng([flat["run"]["seed"], now]).choice(count, some, replace=False))
+            np.sort(np.random.default_rng([self.flat["run"]["seed"], now]).choice(count, some, replace=False))
         gap = max(1, round(every / self.h))
-        self._pulses += [(now + i * gap, path, cells) for i in range(spikes)] if some else []
+        return [(now + i * gap, path, cells) for i in range(spikes)] if some else []
+
+    def _set_cell(self, path, cell, values, repeated=False):
+        if self.net is None:
+            return
+        self.net[path].set(cells=[cell], **values)
+        self._note(Event(round(self.net.time / self.h), "cell", (path, cell, values), repeated=repeated))
+        self._look(now=True)
+
+    def _back(self, ms, flat, chip):
+        if self.net is None:
+            return
+        self._pause()
+        now, step = round(self.net.time / self.h), max(0, round(ms / self.h))
+        if step < now:
+            self.rewinding = True
+            self.net.back((now - step) * self.h)
+            self.rewinding = False
+            with self._bell:
+                cut = self.net.time
+                self._new = [{g: (t[t <= cut], c[t <= cut]) for g, (t, c) in some.items()} for some in self._new]
+                self._cut = cut if self._cut is None else min(self._cut, cut)
+                self.time, self.kept_from = cut, self.net.kept_from
+                self.log.events = [e for e in self.log.events if e.step <= step]
+                self.version += 1
+            self.flat = self.log.flat_at(step)
+            fired = {(e["step"], e["path"]) for e in self.net.edits if e.get("fire")}
+            self._pulses = [shot for e in self.log.events if e.kind == "pulse" for shot in self._shots(e)
+                            if shot[0] >= step and shot[:2] not in fired]
+        if flat != self.flat:
+            self._change(flat, chip)
+        self._look(now=True)
+
+    def _repeat(self, flat, chip, events, play):
+        self._restart(flat, chip)
+        if self.net is None:
+            self._build(flat, chip)
+        self._script = deque(sorted(events, key=lambda e: e.step))
+        if play:
+            self._play(flat, chip)
+
+    def _redo(self, event):
+        if event.kind == "pulse":
+            self._pulse(Event(event.step, "pulse", event.data, repeated=True))
+        elif event.kind == "cell":
+            self._set_cell(*event.data, repeated=True)
+        else:
+            left = self._script
+            self._change(event.flat, event.chip, repeated=True)
+            if self.net is None:
+                raise ValueError("This run cannot be repeated from here on, because something it needs has changed.")
+            self._script = left
+
+    @property
+    def repeating(self):
+        return bool(self._script)
+
+    def _partners(self, flat, chip, path, cell, incoming):
+        if self.net is None:
+            self._build(flat, chip)
+        try:                                    # looking never changes the network, even if this name is old
+            self.found = (path, cell, incoming), self.net[path].partners(cell, incoming)
+        except (KeyError, IndexError):
+            self.found = (path, cell, incoming), []
+
+    def _watch_cell(self, watched):
+        self.watched = watched
+        self.cell_now = None
+        self._look(now=True)
 
     def _set_speed(self, slower):
         self.slower = slower

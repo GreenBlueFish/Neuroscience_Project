@@ -15,9 +15,10 @@ from . import checkpoints, symbols
 from . import view as V
 from .canvas import PART_DATA, Canvas
 from .document import Document, Refused
+from .cells import CellsPanel
 from .inspector import Inspector, style
 from .runbar import RunBar
-from .spikes import SpikeChart
+from .spikes import SpikeChart, SpikeWindow
 from .theme import DARK, LIGHT
 
 FILES = "Columns (*.col.json);;All files (*)"
@@ -80,6 +81,8 @@ class Page(QWidget):
         self.trouble = ""               # why the file cannot be saved, if it cannot
         self.boxes = None
         self.live = None                # its run, once there is one
+        self.home, self.prefix = None, ""       # inside a box during a run: the page of the run, and the box
+        self.windows = []               # spike charts in windows of their own
         self.bar = QFrame(objectName="bar")
         row = QHBoxLayout(self.bar)
         row.setContentsMargins(12, 6, 12, 6)
@@ -87,8 +90,10 @@ class Page(QWidget):
         self.words.setWordWrap(True)
         self.theirs = QPushButton("Load the changed file")
         self.mine = QPushButton("Keep this version")
+        self.file = QPushButton("Open its own file")
+        self.file.hide()
         row.addWidget(self.words, 1)
-        row.addWidget(self.theirs), row.addWidget(self.mine)
+        row.addWidget(self.theirs), row.addWidget(self.mine), row.addWidget(self.file)
         self.bar.hide()
         box = QVBoxLayout(self)
         box.setContentsMargins(0, 0, 0, 0)
@@ -131,8 +136,22 @@ class Window(QMainWindow):
                                  toolTip="Spikes per second for each group, instead of dots")
         self.rates.clicked.connect(self._show_rates)
         self.chart.moved.connect(self._show_tabs)
+        self.apart = QToolButton(objectName="tab", text="New window", toolTip="Open the groups shown here in a window "
+                                 "of their own. Open as many as you like, to see several at once")
+        self.apart.clicked.connect(self.open_spikes)
+        self.cells = CellsPanel(LIGHT)
+        self.cells.closed.connect(self._close_cells)
+        self.cells.asked.connect(self._ask_partners)
+        self.cells.asked_probe.connect(self._add_probe)
+        self.cells.asked_set.connect(self._set_cell)
+        self.setting_title = QToolButton(objectName="tab", text="Settings", checkable=True)
+        self.setting_title.clicked.connect(lambda: self.show_panel("settings", True))
+        self.cell_title = QToolButton(objectName="tab", text="Cells", checkable=True)
+        self.cell_title.clicked.connect(lambda: self.show_panel("cells", True))
         self.runbar = RunBar(self)
-        for button in (self.problem_title, self.spike_title, self.follow, self.rates):
+        self._listen(self.chart)
+        for button in (self.problem_title, self.spike_title, self.follow, self.rates, self.apart, self.setting_title,
+                       self.cell_title):
             button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
 
         below = QWidget()
@@ -143,7 +162,7 @@ class Window(QMainWindow):
         head.setContentsMargins(8, 3, 8, 2)
         head.addWidget(self.spike_title), head.addWidget(self.problem_title)
         head.addStretch(1)
-        head.addWidget(self.follow), head.addWidget(self.rates)
+        head.addWidget(self.follow), head.addWidget(self.rates), head.addWidget(self.apart)
         top = QWidget(objectName="below")
         top.setLayout(head)
         self.lower = QStackedWidget()
@@ -152,8 +171,21 @@ class Window(QMainWindow):
         self.middle = QStackedWidget()
         self.middle.addWidget(self._start_page()), self.middle.addWidget(self.tabs)
         self.below = below
+        side = QWidget()
+        side.setMinimumWidth(280)
+        head = QHBoxLayout()
+        head.setContentsMargins(8, 3, 8, 2)
+        head.addWidget(self.setting_title), head.addWidget(self.cell_title), head.addStretch(1)
+        top = QWidget(objectName="below")
+        top.setLayout(head)
+        self.side = QStackedWidget()
+        self.side.addWidget(self.inspector), self.side.addWidget(self.cells)
+        column = QVBoxLayout(side)
+        column.setContentsMargins(0, 0, 0, 0)
+        column.setSpacing(0)
+        column.addWidget(top), column.addWidget(self.side, 1)
         across = QSplitter(Qt.Orientation.Horizontal)
-        for widget in (self.parts, self.middle, self.inspector):
+        for widget in (self.parts, self.middle, side):
             across.addWidget(widget)
         across.setStretchFactor(1, 1)
         across.setSizes([158, 772, 350])
@@ -174,10 +206,9 @@ class Window(QMainWindow):
         self._toolbar()
         self.addToolBarBreak()
         self.addToolBar(self.runbar)
-        lower = [n for n in ("problems", "spikes") if self.settings.value(f"panel/{n}") == "on"]
         for name in self.SIZES:
-            on = self.settings.value(f"panel/{name}") != "off"
-            self.show_panel(name, on and not (name == "spikes" and (not lower or lower == ["problems"])))
+            self.show_panel(name, self.settings.value(f"panel/{name}") != "off" and
+                            not (name in ("spikes", "cells") and self.settings.value(f"panel/{name}") != "on"))
         self.statusBar()            # there from the start, so nothing jumps when it speaks
 
         self.saver = QTimer(self, singleShot=True, interval=SAVE_AFTER, timeout=self.save_all)
@@ -272,7 +303,8 @@ class Window(QMainWindow):
         panels = QMenu(self)
         self.panel_acts = {}
         for name, words, keys in (("parts", "Parts", "Ctrl+1"), ("settings", "Settings", "Ctrl+2"),
-                                  ("problems", "Problems", "Ctrl+3"), ("spikes", "Spikes", "Ctrl+4")):
+                                  ("problems", "Problems", "Ctrl+3"), ("spikes", "Spikes", "Ctrl+4"),
+                                  ("cells", "Cells", "Ctrl+5")):
             act = panels.addAction(words, lambda n=name: self.show_panel(n, self.panel_acts[n].isChecked()))
             act.setCheckable(True)
             act.setShortcut(QKeySequence(keys))
@@ -305,6 +337,8 @@ class Window(QMainWindow):
             act = wheel.addAction(words, lambda v=value: self._set_wheel(v))
             act.setCheckable(True)
             self.wheel_of[value] = act
+        menu.addAction("Repeat this run", self.runbar.repeat)
+        menu.addAction("Export spikes", self.runbar.export)
         menu.addAction("Run settings", self.runbar.run_settings)
         menu.addAction("Models folder", self.ask_models)
         menu.addSeparator()
@@ -324,34 +358,43 @@ class Window(QMainWindow):
 
     # -- panels that can be put away -----------------------------------------------------------
 
-    SIZES = {"parts": 158, "settings": 350, "problems": 96, "spikes": 250}
-    LOWER = ("problems", "spikes")          # these two share a place
+    SIZES = {"parts": 158, "settings": 350, "problems": 96, "spikes": 250, "cells": 420}
+    SHARE = {"problems": "spikes", "spikes": "problems", "settings": "cells", "cells": "settings"}   # one place each
 
     def _place_of(self, name):
-        return (self.down, 1) if name in self.LOWER else (self.across, 0 if name == "parts" else 2)
+        return (self.down, 1) if name in ("problems", "spikes") else (self.across, 0 if name == "parts" else 2)
+
+    def _stack_of(self, name):
+        """The pages that share a place, and which of them this one is."""
+        return (self.lower if name in ("problems", "spikes") else self.side), int(name in ("spikes", "cells"))
 
     def panel_shown(self, name):
         splitter, i = self._place_of(name)
-        return not splitter.widget(i).isHidden() and (name not in self.LOWER
-                                                      or self.lower.currentIndex() == self.LOWER.index(name))
+        if splitter.widget(i).isHidden():
+            return False
+        stack, at = self._stack_of(name)
+        return name not in self.SHARE or stack.currentIndex() == at
 
     def show_panel(self, name, on):
         """Put a panel away, or bring it back at the size it had."""
         splitter, i = self._place_of(name)
         sizes = splitter.sizes()
-        if name in self.LOWER and not on and not self.panel_shown(name):
+        if name in self.SHARE and not on and not self.panel_shown(name):
             self.panel_acts[name].setChecked(False)         # the other one is there
             return self.settings.setValue(f"panel/{name}", "off")
-        if name in self.LOWER and on and not self.panel_shown(name):
-            other = self.LOWER[1 - self.LOWER.index(name)]
+        if name in self.SHARE and on and not self.panel_shown(name):
+            other = self.SHARE[name]
             if self.panel_shown(other):
                 if sizes[i] > 20:
                     self.settings.setValue(f"size/{other}", sizes[i])
                 self.settings.setValue(f"panel/{other}", "off")
                 self.panel_acts[other].setChecked(False)
                 size = int(self.settings.value(f"size/{name}") or self.SIZES[name])
-                splitter.setSizes([max(sum(sizes) - size, 100), size])
-            self.lower.setCurrentIndex(self.LOWER.index(name))
+                large = 1 if splitter is self.across else 0
+                sizes[large], sizes[i] = max(sizes[large] + sizes[i] - size, 100), size
+                splitter.setSizes(sizes)
+            stack, at = self._stack_of(name)
+            stack.setCurrentIndex(at)
             self._show_tabs()
         if on != self.panel_shown(name) or on and splitter.widget(i).isHidden():
             if not on and sizes[i] > 20:
@@ -385,7 +428,9 @@ class Window(QMainWindow):
     def _show_tabs(self):
         spikes = self.lower.currentIndex() == 1
         self.spike_title.setChecked(spikes), self.problem_title.setChecked(not spikes)
-        self.rates.setVisible(spikes)
+        self.setting_title.setChecked(self.side.currentIndex() == 0)
+        self.cell_title.setChecked(self.side.currentIndex() == 1)
+        self.rates.setVisible(spikes), self.apart.setVisible(spikes)
         self.follow.setVisible(spikes and self.chart.end is not None)
 
     def show_spikes(self):
@@ -398,25 +443,162 @@ class Window(QMainWindow):
         self.chart.rates = on
         self.chart.update()
 
+    def _listen(self, chart):
+        chart.looked.connect(self.runbar.look_at)
+        chart.picked.connect(self._pick_spike)
+
     def show_chart(self):
         """The groups that are selected, or all of them, or those a recorder points at."""
-        page, chart = self.page, self.chart
-        live = page.live if page else None
-        chart.live = live if live and live.places else None
-        if chart.live:
-            under = live.places.under
-            keys = [k for k in page.canvas.selection if k in page.document.view.parts]
-            watched = [name for item in V.items(page.document.chip, "devices") if item.get("kind") == "recorder"
-                       for name in (item.get("on") if isinstance(item.get("on"), list) else [item.get("on")])]
-            for names in (keys, watched):
-                chosen = {path for name in names if isinstance(name, str) for path in under(name)}
-                if chosen:
-                    break
-            chart.shown = [p for p in live.places.order if not chosen or p in chosen]
-            chart.tints = page.canvas.tints
-            chart.window_ms = live.get("rates")
+        page = self.page
+        names = [page.prefix + k for k in page.canvas.selection if k in page.document.view.parts] if page else []
+        self._fill(self.chart, page, names)
         if self.panel_shown("spikes"):
-            chart.update()
+            self.chart.update()
+        for window in (page.home or page).windows if page else ():
+            self._fill(window.chart, page.home or page, window.names)
+            window.chart.update()
+
+    def _fill(self, chart, page, names):
+        home = page and (page.home or page)
+        live = home.live if home else None
+        chart.live = live if live and live.places else None
+        if not chart.live:
+            return
+        under, order = live.places.under, live.places.order
+        watched = [name for item in V.items(home.document.chip, "devices") if item.get("kind") == "recorder"
+                   for name in (item.get("on") if isinstance(item.get("on"), list) else [item.get("on")])]
+        probes = [name for name in names if name in live.probed]
+        chosen = {path for name in names for path in under(name)}
+        some = chosen or not probes and {path for name in watched if isinstance(name, str) for path in under(name)}
+        chart.shown = [p for p in order if p in some] if some else [] if probes else order
+        chart.probes = [name for name, (group, cell) in live.probed.items() if not names or name in probes or any(
+            g == group and low <= cell < high for p in chosen for g, low, high in live.places.parts[p])]
+        chart.tints = {page.prefix + key: color for key, color in page.canvas.tints.items()}
+        chart.window_ms = live.get("rates")
+
+    def open_spikes(self, _=None):
+        """What the chart shows now, in a window of its own that keeps it."""
+        page = self.page
+        if not page:
+            return None
+        home = page.home or page
+        names = sorted(page.prefix + k for k in page.canvas.selection if k in page.document.view.parts)
+        window = SpikeWindow(self, home, names, self.theme)
+        window.chart.span, window.chart.rates = self.chart.span, self.chart.rates
+        window.rates.setChecked(self.chart.rates)
+        self._listen(window.chart)
+        home.windows.append(window)
+        window.destroyed.connect(lambda: window in home.windows and home.windows.remove(window))
+        window.move(self.pos() + QPoint(60, 60) + QPoint(36, 36) * (len(home.windows) % 8))
+        self._fill(window.chart, home, names)
+        window.show()
+        return window
+
+    # -- single cells ----------------------------------------------------------------------------
+
+    def open_cells(self, name, beside=False):
+        """Show the cells of a group. This works before the first run too."""
+        page = self.page
+        if not page:
+            return
+        self._look_at_cells()
+        self.cells.open(page.prefix + name, beside)
+        if self.cells.groups:
+            self.show_panel("cells", True)
+        else:
+            self.say("This group cannot be shown yet. Look at the problems first.")
+
+    def _look_at_cells(self):
+        home = self.page and (self.page.home or self.page)
+        flat = None
+        if home and not (home.live and home.live.places) and not home.document.check()[0]:
+            flat = home.document.network.flat()
+        self.cells.look_at(home and home.live, flat)
+
+    def _close_cells(self):
+        self.cells.clear()
+        self.show_panel("settings", True)
+
+    def _ask_partners(self):
+        """The network is built for this if it has to be, but it does not run."""
+        self._show_partners()
+        ring, live = self.cells.ring, self.runbar.live
+        if not ring:
+            return live and live.runner.watch_cell()
+        flat = self.runbar.network()
+        if flat:
+            runner = self.runbar.live.runner
+            runner.watch_cell(*ring)
+            runner.partners(flat, *ring, self.cells.incoming, self.runbar.home.document.chip)
+            self._asked = None
+            self.runbar.timer.start()
+
+    _asked = _shown_cells = _cells_of = None
+
+    def cells_tick(self):
+        """Keep the cells and their connections up to date with the run."""
+        live = self.runbar.live
+        if not self.cells.groups or not live:
+            return
+        key = id(live), id(live.places)
+        if key != self._shown_cells:
+            self._shown_cells = key
+            self._look_at_cells()
+        ring, runner = self.cells.ring, live.runner
+        if ring:
+            now = live.run, live.version
+            if runner.found and runner.found[0] == (*ring, self.cells.incoming):
+                if self.cells.everywhere is not runner.found[1]:
+                    self.cells.found(runner.found[1])
+                    self._show_partners()
+                    self._asked = now
+            if self._asked not in (None, now) and runner.net:       # something changed, so ask again
+                self._asked = None
+                runner.partners(live.flat, *ring, self.cells.incoming, self.runbar.home.document.chip)
+        if self.panel_shown("cells"):
+            self.cells.refresh(runner.cell_now)
+
+    def _show_partners(self):
+        """Light up the wires the ringed cell uses, with the number of cells it reaches through each."""
+        for page in self.pages():
+            page.canvas.partners = {}
+            if (page.home or page) is not self.runbar.home:
+                continue
+            lines, cells = page.document.view.lines, {}
+            for wire in self.cells.everywhere:
+                name = wire["wire"]
+                if not name.startswith(page.prefix) or "/" in name[len(page.prefix):]:
+                    continue
+                name = name[len(page.prefix):]
+                base = name.partition("@")[0].partition(":")[0]
+                keys = [name] if name in lines else [k for k, line in lines.items() if line.id == base]
+                for key in keys:
+                    cells.setdefault(key, set()).update((wire["population"], c) for c in wire["cells"].tolist())
+            page.canvas.partners = {key: len(who) for key, who in cells.items()}
+            page.canvas.viewport().update()
+
+    def _add_probe(self, group, cell):
+        home = self.runbar.home
+        name = home.document.add_probe(group, cell)
+        self.say(f"{name} records cell {cell} of {group} from now on. Its voltage is under the spike chart.")
+
+    def _set_cell(self, group, cell, name, value):
+        live = self.runbar.live
+        if live and live.runner.net:
+            live.runner.set_cell(group, cell, {name: value})
+            self.runbar.timer.start()
+            self.say(f"Only cell {cell} of {group} changed, and only in this run. The drawing is as it was.")
+
+    def _pick_spike(self, group, cell, moment):
+        """A spike was clicked, so show that cell at that moment."""
+        self.runbar.look_at(moment)
+        self._look_at_cells()
+        self.cells.open(group)
+        self.show_panel("cells", True)
+        if self.cells.ring != (group, cell):
+            self.cells.choose(group, cell)
+        self.cells.dots.show_cell(group, cell)
+        self.runbar._seen = None
 
     def ask_models(self):
         folder = QFileDialog.getExistingDirectory(self, "The folder with your own neuron models. Their code is run",
@@ -477,6 +659,7 @@ class Window(QMainWindow):
         QToolBar #calm:checked {{ background: {t.accent}; color: #ffffff; }}
         #why {{ color: {t.faded}; }}
         #problems::item {{ padding: 2px 9px; }}
+        #inside {{ background: {t.panel}; border-bottom: 2px solid {t.accent}; }}
         #bar {{ background: {t.panel}; border-bottom: 2px solid {t.bad}; }}
         QTabWidget::pane {{ border: none; }}
         QTabBar {{ background: {t.window}; }}
@@ -491,8 +674,9 @@ class Window(QMainWindow):
         QPushButton:hover {{ border-color: {t.accent}; }}
         """)
         self.moon.setIcon(_half_circle(theme))
-        self.chart.theme = theme
-        self.chart.update()
+        for thing in (self.chart, self.cells, *(w.chart for p in self.pages() for w in p.windows)):
+            thing.theme = theme
+            thing.update()
         self.parts.fill(theme)
         for page in self.pages():
             page.canvas.theme = theme
@@ -574,7 +758,7 @@ class Window(QMainWindow):
         """Open a file, or go to its tab if it is already open. Never runs any code."""
         path = Path(os.path.abspath(path))
         for page in self.pages():
-            if _same(page.document.path, path):
+            if not page.home and _same(page.document.path, path):
                 self.tabs.setCurrentWidget(page)
                 return page
         try:
@@ -585,9 +769,12 @@ class Window(QMainWindow):
             self.tell("Open", str(error))
         return None
 
-    def _add(self, document):
+    def _add(self, document, home=None, prefix=""):
         page = Page(document, self.theme)
         canvas = page.canvas
+        page.home, page.prefix = home, prefix
+        canvas.frozen = canvas.looking = home is not None
+        canvas.about = lambda part: (home or page).live.about(prefix + part.key) if (home or page).live else ""
         canvas.wheel = self.settings.value("wheel") or "auto"
         canvas.only = self.only.isChecked()
         canvas.color_by(self.settings.value("colors") or "effect")
@@ -596,6 +783,7 @@ class Window(QMainWindow):
         canvas.asked_run.connect(self.runbar.ask)
         canvas.said.connect(self.say)
         canvas.opened.connect(self.open_box)
+        canvas.asked_cells.connect(self.open_cells)
         canvas.asked_split.connect(self.ask_split)
         document.watchers.append(lambda before, p=page: self._changed(p, before))
         page.theirs.clicked.connect(lambda: self.take_theirs(page))
@@ -606,30 +794,65 @@ class Window(QMainWindow):
         self.tabs.tabBar().setTabButton(self.tabs.indexOf(page), self.tabs.tabBar().ButtonPosition.RightSide, close)
         self.tabs.setCurrentWidget(page)
         self.tabs.setTabToolTip(self.tabs.indexOf(page), str(document.path))
+        if home:
+            return page
         path = str(document.path)
         self.settings.setValue("recent", [path, *[p for p in self._recent() if p != path]][:8])
         return page
 
     def open_box(self, name):
-        """Open the file a box is a copy of."""
-        item = self.document.find(name)[2]
+        """Open the file a box is a copy of. During a run, look inside this very copy instead."""
+        page = self.page
+        item = page.document.find(name)[2]
         use = item and item.get("use")
-        if isinstance(use, str):
-            path = os.path.join(self.document.path.parent, *use.split("/"))
-            if os.path.isfile(path):
-                self.open(path)
-            else:
-                self.say(f'There is no file "{use}".')
+        if not isinstance(use, str):
+            return
+        path = os.path.join(page.document.path.parent, *use.split("/"))
+        if not os.path.isfile(path):
+            return self.say(f'There is no file "{use}".')
+        live = self.runbar.live
+        if not (live and live.places and (live.time or live.runner.playing)):
+            return self.open(path)
+        self.look_inside(page.home or page, f"{page.prefix}{name}/", path)
+
+    def look_inside(self, home, prefix, path):
+        """Another view of a run: one copy of a column, which cannot be edited here."""
+        for page in self.pages():
+            if page.home is home and page.prefix == prefix:
+                return self.tabs.setCurrentWidget(page)
+        try:
+            document = Document.open(path)
+        except (ChipError, OSError) as error:
+            return self.tell("Look inside", str(error))
+        document.locked = True
+        name = prefix.rstrip("/")
+        page = self._add(document, home, prefix)
+        self.tabs.setTabText(self.tabs.indexOf(page), f"{name}, running")
+        page.bar.setObjectName("inside")
+        page.bar.style().unpolish(page.bar), page.bar.style().polish(page.bar)
+        page.warn(f"This is {name}, one copy in {home.document.name}. You can watch it, open its cells, send pulses "
+                  "and add probes. Changing it happens in its own file.", choose=False)
+        page.file.show()
+        page.file.clicked.connect(lambda: self.open(path))
 
     def close_tab(self, i):
         page = self.tabs.widget(i)
-        if page and self._save(page, closing=True):
+        if not page:
+            return
+        self.runbar.sync(page)
+        if self._save(page, closing=True):
+            for other in [p for p in self.pages() if p.home is page]:
+                self.tabs.removeTab(self.tabs.indexOf(other))
+                other.deleteLater()
+            for window in list(page.windows):
+                window.close()
             self.runbar.close_run(page)
-            self.tabs.removeTab(i)
+            self.tabs.removeTab(i if self.tabs.widget(i) is page else self.tabs.indexOf(page))
             page.deleteLater()
 
     def closeEvent(self, event):
         for page in self.pages():
+            self.runbar.sync(page)
             if not self._save(page, closing=True):
                 self.tabs.setCurrentWidget(page)
                 return event.ignore()
@@ -637,17 +860,24 @@ class Window(QMainWindow):
             self.runbar.close_run(page)
         event.accept()
 
+    EDITS = ("Undo", "Redo", "Tidy up", "Cut", "Paste", "Checkpoints", "Make a checkpoint")
+
     def _tab_changed(self, _=None):
         self.middle.setCurrentIndex(1 if self.tabs.count() else 0)
         if not self.tabs.count():
             self._show_recent()
-        for act in self.actions_of.values():
-            act.setEnabled(not act.needs or bool(self.page))
+        inside = bool(self.page and self.page.home)
+        for name, act in self.actions_of.items():
+            act.setEnabled(not act.needs or bool(self.page) and not (inside and name in self.EDITS))
+        self.inspector.setEnabled(not inside)
         self.dendrites.setChecked(bool(self.canvas) and self.canvas.dendrites)
         self.inspector.look_at(self.canvas)
         for page in self.pages():
-            if page is not self.page:
+            if not page.home and page is not self.runbar.home:
                 self.runbar.left(page)
+        if self.cells.groups and self._cells_of is not self.runbar.home:
+            self.cells.clear()
+        self._cells_of = self.runbar.home
         self.chart.follow()
         self.runbar._seen = None
         self.runbar.timer.start()
@@ -698,7 +928,7 @@ class Window(QMainWindow):
     def _others_changed(self, page):
         """Boxes in other tabs may be copies of this column."""
         for other in self.pages():
-            if other is not page and V.items(other.document.chip, "chips"):
+            if other is not page and not other.home and V.items(other.document.chip, "chips"):
                 other.document.refresh()
                 other.canvas.sync()
                 self.runbar.changed(other)
@@ -711,6 +941,13 @@ class Window(QMainWindow):
     def look_outside(self):
         """Notice files that something else changed."""
         for page in self.pages():
+            if page.home:
+                if page.document.changed_outside():     # the copy that runs has changed too
+                    try:
+                        page.document.take_theirs()
+                    except (ChipError, OSError):
+                        pass
+                continue
             if page.bar.isHidden() and page.document.changed_outside():
                 self._ask_which(page)
             now = self._box_files(page.document)
@@ -754,7 +991,7 @@ class Window(QMainWindow):
 
     def _show_saved(self):
         page = self.page
-        words = "" if not page else "not saved" if page.trouble or not page.bar.isHidden() else \
+        words = "" if not page else "only for looking" if page.home else "not saved" if page.trouble or not page.bar.isHidden() else \
             "saving" if page.document.dirty else "saved"
         self.saved.setText(f"{page.document.name}, {words}  " if page else "")
 
@@ -865,6 +1102,7 @@ class Window(QMainWindow):
                 self.keep_checkpoint(name)
 
     def keep_checkpoint(self, name=""):
+        self.runbar.sync(self.page)
         self._save(self.page)
         try:
             point = checkpoints.make(self.document, name)

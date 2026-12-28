@@ -44,9 +44,9 @@ class Places:
             piece = p["group"], low, low + p["cells"]
             self.parts[p["path"]] = [piece]
             self.kind[p["path"]] = p["kind"]
-            box, slash, _ = p["path"].partition("/")
-            if slash:
-                self.boxes.setdefault(box, {}).setdefault(p["layer"], []).append(piece)
+            names = p["path"].split("/")[:-1]
+            for i in range(len(names)):                 # a box inside a box counts for both
+                self.boxes.setdefault("/".join(names[:i + 1]), {}).setdefault(p["layer"], []).append(piece)
             deep = F.LAYER_ORDER.index(p["layer"]) if p["layer"] in F.LAYER_ORDER else len(F.LAYER_ORDER)
             self.order.append((p["path"].rpartition("/")[0], deep, p["path"]))
         boxes = list(dict.fromkeys(box for box, _, _ in self.order))
@@ -54,8 +54,7 @@ class Places:
         for box, layers in self.boxes.items():
             deep = [*F.LAYER_ORDER, *layers]
             self.boxes[box] = {name: layers[name] for name in sorted(layers, key=deep.index)}
-        self.lights = {path: pieces for path, pieces in self.parts.items() if "/" not in path}
-        self.lights |= {(box, layer): pieces for box, layers in self.boxes.items() for layer, pieces in layers.items()}
+        self.lights = self.parts | {(box, layer): pieces for box, layers in self.boxes.items() for layer, pieces in layers.items()}
 
     def under(self, name):
         """The parts that a name on the canvas stands for: a group, one half of it, or a whole box."""
@@ -126,6 +125,12 @@ class History:
             row[0][row[2]:count], row[1][row[2]:count] = times, cells
             row[2] = count
         self.time = time
+
+    def cut(self, after):
+        """The run went back to this moment."""
+        for row in self.data.values():
+            row[2] = int(np.searchsorted(row[0][:row[2]], after, "right"))
+        self.time = after
 
     def drop(self, before):
         """Let go of what the engine has let go of."""

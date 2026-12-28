@@ -318,7 +318,7 @@ def test_3_3_groups_boxes_and_halves():
     n = glow.sizes[("whole", "L4")]
     glow.add(1.0, {"whole/L4.exc": (np.array([1.0, 1.0]), np.array([0, 3]))}, 5)
     lit = glow.brightness(20, "straight")
-    assert lit[("whole", "L4")] == pytest.approx(2 / n / 0.2) and sum(v > 0 for v in lit.values()) == 1
+    assert lit[("whole", "L4")] == pytest.approx(2 / n / 0.2) and {k for k, v in lit.items() if v > 0} == {("whole", "L4"), "whole/L4.exc"}
     areas = Places(flat("two-areas"))
     assert {"relay_first", "trn", ("area1", "L4"), ("area2", "L6")} <= set(areas.lights)
     apart = read(EXAMPLES / "pd14.col.json") | {"n": 900}
@@ -383,3 +383,160 @@ def test_a_pulse_goes_through_the_layers():
         assert added[g].sum() > usual[g] and added[g].sum() / 20 / cells[g] > 0.2, g
     assert half[layers[0]] < half[layers[1]] and half[layers[0]] < half[layers[2]], half
     print(half, {g: (added[g].sum() / 20 / cells[g], usual[g] / 20 / cells[g]) for g in layers})
+
+
+# -- going back and repeating -----------------------------------------------------------
+
+def follow(runner, seen=None):
+    """What the window would show, going back included."""
+    seen = {} if seen is None else seen
+    _, _, new, _, cut = runner.take()
+    for group in list(seen) if cut is not None else ():
+        keep = seen[group][0] <= cut
+        seen[group] = tuple(x[keep] for x in seen[group])
+    for group, pair in new.items():
+        old = seen.get(group)
+        seen[group] = pair if old is None else tuple(np.concatenate(x) for x in zip(old, pair))
+    return seen
+
+
+def test_6_2_going_back_and_on_again_gives_the_same_spikes(runner):
+    net = network()
+    for saving in ((10, 1000, None), (5, 20, None), (None, 0, 1000)):
+        runner.set_saving(*saving)
+        runner.start_over(net), runner.wait()
+        seen, rng = follow(runner, {}), np.random.default_rng(1)
+        runner.step(net, 60)
+        for _ in range(12):
+            runner.wait()
+            follow(runner, seen)
+            runner.back(rng.random() * runner.time, net)
+            runner.step(net, float(rng.integers(1, 30)))
+        runner.wait()
+        seen = follow(runner, seen)
+        assert not runner.error and agree(seen, net, runner.time) > 20
+
+
+def test_6_4_going_back_uses_the_values_of_now_and_drops_later_pulses(runner):
+    net = network()
+    new = edited(net, "L4.exc-to-L4.exc", "weight", 200)
+    runner.step(net, 20)
+    runner.pulse(net, "L4.exc", 4, 3, 50)
+    runner.step(net, 20)
+    runner.change(new)
+    runner.pulse(new, "L5.exc", 2, 3, 100)
+    runner.step(new, 10)
+    runner.back(24, new)                            # half way through the first pulse
+    runner.step(new, 20), runner.wait()
+    got, alone = follow(runner), Engine(net)
+    cells = next(e["cells"] for e in runner.net.edits if e.get("fire"))
+    for ms, do in ((20, "fire"), (23, "fire"), (24, "change"), (26, "fire"), (29, "fire")):
+        alone.run(ms - alone.time)
+        alone["L4.exc"].fire(cells) if do == "fire" else alone.update(new)
+    alone.run(44 - alone.time)
+    agree(got, alone, 44)
+    assert [e.kind for e in runner.log.events] == ["pulse", "change"] and runner.log.events[1].step == 240
+
+
+def events_of(runner):
+    return [(e.step, e.kind, e.data) for e in runner.log.events]
+
+
+@pytest.mark.parametrize("seed", range(4))
+def test_8_6_random_runs_repeat_exactly(seed, runner, tmp_path):
+    """Pulses, changes, single cells and jumps back, then repeated from the saved list."""
+    import json
+    from workbench.repeat import from_file, to_file
+    path, chip = EXAMPLES / "pd14.col.json", read(EXAMPLES / "pd14.col.json") | {"n": 400}
+    rng = np.random.default_rng(seed)
+    net = flatten(path, chip)
+    runner.step(net, 5, chip)
+    for _ in range(25):
+        do = rng.integers(6)
+        if do == 0:
+            runner.pulse(net, str(rng.choice(["L4.exc", "L5.exc"])), int(rng.integers(1, 5)), float(rng.integers(1, 5)),
+                         float(rng.choice([20, 100])), chip)
+        elif do == 1:
+            chip = copy.deepcopy(chip)
+            chip["wires"][int(rng.integers(20))]["weight"] = float(rng.integers(10, 200))
+            net = flatten(path, chip)
+            runner.change(net, chip)
+        elif do == 2:
+            runner.set_cell("L4.exc", int(rng.integers(50)), {"threshold": float(rng.integers(-60, -45))})
+        elif do == 3:
+            runner.wait()
+            runner.back(rng.random() * runner.time, net, chip)
+        else:
+            runner.step(net, float(rng.integers(1, 15)), chip)
+    runner.step(net, 20, chip), runner.wait()
+    assert not runner.error, runner.error
+    seen, end, done = follow(runner), runner.time, events_of(runner)
+    saved = json.loads(json.dumps(to_file(runner.log)))
+    other = Runner()
+    other.slower = 0
+    try:
+        first, start, events, same = from_file(saved, path)
+        assert same
+        other.repeat(first, start, events, play=False)
+        other.wait()
+        for piece in (end / 3, end - round(end / 3, 1)):
+            for _ in range(round(piece / 0.1)):
+                other._do(other._run, 1)
+        other.wait()
+        assert not other.error and other.time == pytest.approx(end)
+        again = follow(other)
+        assert sum(len(t) for t, _ in seen.values()) > 50
+        nothing = np.empty(0), np.empty(0)
+        for group in {*seen, *again}:
+            seen[group], again[group] = seen.get(group, nothing), again.get(group, nothing)
+            assert np.array_equal(seen[group][0], again[group][0]) and np.array_equal(seen[group][1], again[group][1])
+        assert events_of(other) == done
+    finally:
+        other.close()
+
+
+def test_doing_something_ends_a_repeat(runner):
+    from workbench.runner import Event
+    net = network()
+    runner.repeat(net, None, [Event(100, "pulse", ("L4.exc", 1, 1, 100)), Event(500, "pulse", ("L5.exc", 1, 1, 100))],
+                  play=False)
+    runner.wait()
+    runner.step(net, 20), runner.wait()
+    assert runner.repeating and len(runner.log.events) == 1
+    runner.pulse(net, "L6.exc", 1, 1, 100), runner.wait()
+    assert not runner.repeating and [e.data[0] for e in runner.log.events] == ["L4.exc", "L6.exc"]
+
+
+def test_differences_between_drawings():
+    from workbench.repeat import apply, difference
+    rng = np.random.default_rng(0)
+
+    def thing(deep=0):
+        kind = rng.integers(5) if deep < 3 else rng.integers(3)
+        return [None, True, float(rng.integers(3))][kind] if kind < 3 else \
+            {str(k): thing(deep + 1) for k in rng.choice(6, 3, replace=False)} if kind == 3 else \
+            [thing(deep + 1) for _ in range(rng.integers(4))]
+    for _ in range(300):
+        old, new = ({"a": thing(), "b": [thing(), thing()]} for _ in range(2))
+        kept = copy.deepcopy(old)
+        assert apply(old, difference(old, new)) == new and old == kept and difference(new, new) == []
+    assert difference({"a": 1}, {"a": True}) == [[["a"], True]]
+
+
+def test_a_probe_and_one_cell(runner):
+    net = network()
+    runner.step(net, 5)
+    probe = copy.deepcopy(net)
+    probe["devices"].append({"path": "p", "kind": "probe", "on": "L4.exc", "cell": 3})
+    runner.step(probe, 5)
+    runner.watch_cell("L4.exc", 3), runner.wait()
+    began, rows = runner.traces["p"]
+    assert began == 5 and rows.shape == (50, 1) and rows[-1, 0] == runner.net["L4.exc"].v[3]
+    path, cell, when, volts, settings = runner.cell_now
+    assert (path, cell, when) == ("L4.exc", 3, 10) and volts[0] == rows[-1, 0] and settings["threshold"] == -50
+    runner.set_cell("L4.exc", 3, {"threshold": -52}), runner.wait()
+    assert runner.cell_now[4]["threshold"] == -52
+    runner.partners(probe, "L4.exc", 3, True), runner.wait()
+    assert runner.found[0] == ("L4.exc", 3, True) and sum(len(w["cells"]) for w in runner.found[1]) > 5
+    runner.set_cell("L4.exc", 3, {"threshold": float("nan")}), runner.wait()
+    assert runner.error and runner.net is not None      # one bad value never costs the run
