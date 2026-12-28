@@ -15,7 +15,7 @@ Stage 4 makes the columns you draw run. You press Run, watch the groups light up
 | Speed | You choose it compared with real life. It starts 100 times slower |
 | Going back | Drag back to any moment of the run, and carry on from there |
 | Pulse | 4 quick spikes at first, and every part of it can be changed |
-| Calm small columns | Off at first, with a short note on what it does and reminders when they matter |
+| Calm small columns | Off at first, with a short note on what it does and a clear sign of whether it is on |
 | Settings you rarely need | In a Run settings window, out of sight until you look for it |
 | Saving | Every setting is saved with the drawing and in its checkpoints |
 | Dots for cells | In a grid |
@@ -107,8 +107,12 @@ These settings are saved with the drawing. For input that repeats in every run, 
 | Save the network | On | Turn it off for long runs, such as machine learning |
 | Save every | 10 ms | Shorter makes going back quicker and uses more memory |
 | Keep the last | 100 saves | How many are kept before the oldest is dropped |
+| Spikes to keep with saving off | Last 1,000 ms | Older spikes are dropped, so a long run does not fill the memory |
+| Run without drawing | Off | Skips the glow, dots and charts, and runs as fast as possible. The run bar still shows the time. Pausing draws the current moment |
 
 Each has a button to go back to its starting value. The window also shows how much memory the saves will take at the current size, as a fact and not a warning.
+
+All of these belong to the open file, and so do the speed, the step time and the pulse. **Use for new drawings** copies them to every drawing you make from then on. Existing files keep their own.
 
 ### What is saved where
 
@@ -117,8 +121,18 @@ Each has a button to go back to its starting value. The window also shows how mu
 | Anything that changes the spikes: calm switch, full size, seed, time step, and every setting of cells and wires | The network file, `name.col.json` |
 | How you watch it: speed, step time, pulse, brightness, fade, saving, and which panels are open | The layout file, `name.layout.json` |
 | Both of these | Every checkpoint |
+| The run list: pulses you sent and changes you made, with their times | The layout file for the latest run, and every checkpoint |
 
-So opening a file, or going back to a checkpoint, brings back all its settings. The spikes of a run are not saved in stage 4. The same file and seed give the same run again.
+So opening a file, or going back to a checkpoint, brings back all its settings. The spikes of a run are not saved in stage 4, because they can be made again.
+
+### Repeating a run
+
+The app keeps a list of every pulse you send and every value you change while a network runs, with the time of each. **More → Repeat this run** starts over from the drawing as it was when that run began, and does the same things at the same times. You get exactly the same spikes.
+
+- **From a checkpoint:** go back to it, then choose Repeat this run.
+- **After going back in time:** whatever came after that moment leaves the list too, as it is no longer part of the run.
+- **Your drawing:** repeating sets it back to the start of the run. One undo brings your version back.
+- **Start over is different:** it uses the drawing as it is now, with no pulses and no changes along the way.
 
 ## Small columns
 
@@ -142,23 +156,13 @@ With today’s version every group would glow all the time and a pulse would be 
 - **Full size:** the settings of a column hold the number of cells to copy, such as 77,169 for pd14. Without that number the switch does nothing.
 - **One or all:** the switch in the run bar covers every column in the drawing. Each column also has its own in its settings.
 - **Flipping it:** the run starts over with the same seed, so you can compare calm and wild directly.
-- **Always visible:** while it is on, the run bar says **Calm**, so you never mistake a calmed column for a faithful one.
+- **Always visible:** the run bar says **Calm on** in colour or **Calm off** in grey, and never hides it. A column drawn as a box shows the same sign when it is calmed. Nothing pops up.
 
-### The note and the reminders
+### The note
 
 A small **?** beside the switch, and pointing at the switch itself, show this note:
 
 > ℹ️ Calm stops a small column from firing too much, by connecting the same few cells many times. That also makes cells fire together more than they should. For results you can trust, leave it off and use a larger column.
-
-Three reminders appear as one line under the run bar. Each shows once per run, and you can close it or turn it off for good.
-
-| When | What it says |
-| --- | --- |
-| The switch is off, the column is smaller than its full size, and its cells average more than 30 spikes a second | This small column is firing far more than the full-size one. Calm is off. Turn it on, or use more cells |
-| Nothing has fired for 100 ms | Nothing is firing. Check that some input reaches the cells. If the switch is off, it adds: Calm is off |
-| The switch is on and a calmed column has 10,000 cells or more | Calm is on for a large column. It may not need it |
-
-Switching calm off makes a small column fire too much, not too little. Silence usually means there is no background or stimulator, so that reminder names the input first.
 
 ### What it gets wrong
 
@@ -238,7 +242,7 @@ All the connections of a whole group are never drawn together. In full-size pd14
 
 ## Going back in time
 
-Drag the marker under the spike chart to any moment since 0 ms. The groups and the dots show what they did then.
+Drag the marker under the spike chart to any moment whose spikes are kept. With saving on, that is the whole run. The groups and the dots show what they did then.
 
 - **Looking:** changes nothing. Let go and drag to the end to return to the present.
 - **Carrying on from there:** press Run or Step while you are back in time. The network returns to that moment, and what came after it is replaced.
@@ -254,9 +258,9 @@ The engine saves the whole network every 10 ms and keeps the last 100 saves, whi
 | Saved states, with one-part cells | about 5 MB | about 180 MB |
 | Spikes | about 1 MB | about 2 MB |
 
-Cells with dendrites need more, as each part has a voltage of its own. Spikes are kept for the whole run.
+Cells with dendrites need more, as each part has a voltage of its own. With saving on, spikes are kept for the whole run.
 
-**With saving off,** the run uses no memory for saves and does not stop to make them. You can still drag back and look, because that only needs the spikes. Carrying on from an earlier moment replays from the start, so it takes as long as the run took.
+**With saving off,** the run uses no memory for saves and does not stop to make them. Only the last 1,000 ms of spikes are kept, or as much as you choose in Run settings. You can drag back and look within that part. Carrying on from an earlier moment replays from the start, so it takes as long as the run took.
 
 ## How it is built
 
@@ -284,15 +288,15 @@ In words:
 | Choice | Decision | Reason |
 | --- | --- | --- |
 | Where the engine runs | On its own thread, beside the window | A slow network makes the run slow, never the window |
-| What the glow and dots draw from | The list of spikes, which is always complete | The past looks exactly like it did live |
+| What the glow and dots draw from | The list of spikes | The past looks exactly like it did live |
 | Drawing the dots | As one picture, not as thousands of shapes | I timed 21,915 dots: 2.5 ms as one picture, against 70 ms as shapes |
 | Installing the engine | Only needed to run | You can still draw without it, and Run explains what to install |
 | Neuron models written in Python | Work, but can make the window stutter | Python runs one thing at a time |
 
 ### Additions to earlier stages
 
-- **Engine:** the spikes since a given step, the connections of one cell in either direction, probes added during a run, new values for a setting with a spread, running with saving off, and building that leaves the window free and can be cancelled. This becomes engine 0.2.0, with a new download.
-- **File format:** the layout file gets the settings for watching, and a column gets two new fields, its full size and **Calm small columns**. Older files still open and run as before.
+- **Engine:** the spikes since a given step, the connections of one cell in either direction, probes added during a run, new values for a setting with a spread, running with saving off, dropping old spikes, and building that leaves the window free and can be cancelled. This becomes engine 0.2.0, with a new download.
+- **File format:** the layout file gets the settings for watching and the run list, and a column gets two new fields, its full size and **Calm small columns**. Older files still open and run as before.
 - **Going faster later:** the runner only asks the engine for steps. The long-run update can use the same engine without a window.
 
 ### New files
@@ -318,6 +322,7 @@ workbench/
 - 1.7 The app SHALL NOT limit or warn about the size of a network.
 - 1.8 The user SHALL be able to set any speed compared with real life, by slider or by typing.
 - 1.9 The user SHALL be able to set the time of the longer step to any whole number of time steps.
+- 1.10 WHILE Run without drawing is on, the app SHALL draw only the time, and the spikes SHALL be the same as with drawing.
 
 ### 2. Changes during a run
 
@@ -357,6 +362,7 @@ workbench/
 - 6.4 WHEN the user runs from an earlier moment, the network SHALL use the values the drawing has now.
 - 6.5 The user SHALL be able to change how often the network is saved and how many saves are kept, and to turn saving off.
 - 6.6 Changing how saves are made SHALL NOT change any spike.
+- 6.7 WHILE saving is off, the app SHALL keep only the spikes of the last part of the run, as long as the user chose.
 
 ### 7. Small columns
 
@@ -364,16 +370,18 @@ workbench/
 - 7.2 WHERE it is off, a file SHALL give exactly the same spikes as before stage 4.
 - 7.3 IF a wiring rule cannot give that many inputs, THEN the settings SHALL show how many each cell gets.
 - 7.4 WHEN the switch is flipped, the run SHALL start over with the same seed.
-- 7.5 WHILE any column in the drawing is calmed, the run bar SHALL say so.
+- 7.5 The run bar SHALL always show whether the switch is on or off, and a calmed box SHALL show it too.
 - 7.6 The switch SHALL be off in a new column and in every example.
-- 7.7 The app SHALL show each reminder in this spec at most once per run, and SHALL let the user turn it off.
-- 7.8 Pointing at the switch SHALL show the note in this spec.
+- 7.7 Pointing at the switch SHALL show the note in this spec.
 
-### 8. Saving settings
+### 8. Saving settings and repeating runs
 
 - 8.1 The app SHALL save every setting in this spec in the file named in “What is saved where”.
 - 8.2 WHEN a file is opened or a checkpoint is brought back, every one of its settings SHALL come back.
 - 8.3 A file without these settings SHALL open with the starting values.
+- 8.4 Settings SHALL belong to the file they were set in. WHEN the user chooses Use for new drawings, new files SHALL start with them.
+- 8.5 The app SHALL record every pulse and every change of a value during a run, with its time.
+- 8.6 WHEN a run is repeated, also after reopening the file or from a checkpoint, the spikes SHALL be exactly the same.
 
 ## Tests
 
@@ -388,9 +396,9 @@ All of these run on Windows and Linux on GitHub, with no screen attached.
 | Glow | Known spikes give the brightness worked out by hand, and no spike is missed at high speed |
 | One cell’s connections | They match the engine’s full list, in both directions |
 | Small columns | At 2,000 cells, the average number of inputs per cell is within 1% of full size with the switch on. With it off, older files give the same spikes as before |
-| Reminders | Each one appears in a network made to cause it, once per run, and in none of the others |
+| Repeating a run | Runs with random pulses, changes and jumps back in time give the same spikes when repeated, also after closing and reopening the file |
 | Saving settings | Every setting is changed, saved, reopened and brought back from a checkpoint with the same value |
-| Saving the network | Runs with saving often, rarely and off give the same spikes, and going back works in all three |
+| Saving the network | Runs with saving often, rarely and off, and with and without drawing, give the same spikes, and going back works in all of them |
 | A pulse through the layers | Averaged over 20 pulses into the thalamus of `two-areas`, L4 fires first, then L2/3 and L5, each clearly above its usual rate |
 | Window keeps answering | It redraws at least 20 times a second while pd14 with 20,000 cells is built and run. I check full size separately, because it needs 6.2 GB of memory |
 | Random clicking | Random clicks, edits, runs and jumps in time never cause an error |
@@ -404,8 +412,8 @@ So you will sometimes send a pulse and see it die out. That is how this network 
 
 1. The engine additions, then the switch **Calm small columns**, and check both against stage 2’s tests. *Requirement 7*
 2. The runner: build, run, pause, step, speed, start over and saving settings, with no window. *Requirements 1 and 8*
-3. Changes during a run, and pulses. *Requirement 2*
-4. The run bar, the Run settings window, the reminders and the glow, for groups and for boxes. *Requirements 3 and 7*
+3. Changes during a run, pulses, and repeating a run. *Requirements 2 and 8*
+4. The run bar, the Run settings window, the calm sign and its note and the glow, for groups and for boxes. *Requirements 3 and 7*
 5. The spike chart, rates and voltages. *Requirement 4*
 6. Going back in time. *Requirement 6*
 7. Cells and the connections of one cell. *Requirement 5*
@@ -416,16 +424,20 @@ You can watch groups glow after task 4 and open single cells after task 7.
 
 **What you will need to do:** publish engine 0.2.0 and install it, about 3 minutes, the same two commands as last time. Everything else reaches your laptop by itself.
 
-## Your call
+## Your answers
 
-You settled the first three questions on Dec 27: calm starts off, a pulse is 4 quick spikes, and the speed starts 100 times slower than life. These six are new. Building does not start until they are answered.
+Every question is settled, as of Dec 27, and all of it is worked into the spec above. Building starts when you say so.
 
-- [ ] **1. When should the “Calm is off” reminder appear?** You asked for it when nothing fires, but calm being off makes a small column fire too much. I suggest showing it in both cases, as written above.
-- [ ] **2. How many cells count as large for the “Calm is on” reminder?** I suggest 10,000 or more.
-- [ ] **3. With saving off, should spikes still be kept?** They are what the chart and going back use, and they grow with the length of the run. I suggest keeping them, with a setting to keep only the last part of the run.
-- [ ] **4. Should a machine learning run also stop drawing?** I suggest one tick in Run settings, **Run without drawing**, which skips the glow and charts so the engine gets all the time.
-- [ ] **5. Should the app remember the pulses you sent and the changes you made during a run?** Without that, the same file and seed repeat the run without them. I suggest yes: save them with a checkpoint, and add **Repeat this run**.
-- [ ] **6. Should settings such as speed and brightness belong to each file, or be the same everywhere?** I suggest each file, with a button to use them for new drawings too.
+| Question | Your answer |
+| --- | --- |
+| Calm switch at the start | Off |
+| Reminders about it | None, only a sign that is always visible |
+| A pulse | 4 quick spikes, and you can change it |
+| Starting speed | 100 times slower than life |
+| Spikes with saving off | Keep only the last part of the run |
+| Skipping the drawing for machine learning | Yes, as a setting in Run settings and not a button |
+| Remembering pulses and changes | Yes, with Repeat this run |
+| Where settings belong | To each file, with a button to use them for new drawings |
 
 ## Sources
 
