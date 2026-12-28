@@ -71,7 +71,7 @@ Holding Space and dragging still moves the canvas, as in stage 3. None of these 
 - **Same seed, same run:** starting over gives exactly the same spikes, until you change something.
 - **Problems:** a drawing with problems does not run. The first problem is shown instead.
 - **Your own neuron models:** choose your folder once under More → Models folder. Each model is a Python class, written as the engine’s README shows. If a column needs a model that is not there, Run says which one.
-- **Several tabs:** each tab keeps its own run, and one runs at a time. Switching to another tab pauses the one you leave. Closing a tab ends its run.
+- **Several tabs:** each drawing has one run, which covers every column in it. Looking inside one of its columns is another view of the same run, so nothing pauses and all the columns keep going together. Only switching to a different drawing pauses the one you leave. Closing a drawing ends its run.
 
 ### Changing things during a run
 
@@ -359,7 +359,7 @@ workbench/
 - 1.9 The user SHALL be able to set the time of the longer step to any whole number of time steps.
 - 1.10 WHILE Run without drawing is on, the app SHALL draw only the time, and the spikes SHALL be the same as with drawing.
 - 1.11 The app SHALL load neuron models only from the folder the user chose. IF a model is missing, THEN it SHALL NOT run and SHALL name the model.
-- 1.12 WHEN the user switches to another tab, the run in the tab they leave SHALL pause and be kept.
+- 1.12 WHEN the user switches to a different drawing, the run they leave SHALL pause and be kept. WHEN they look inside a column of the same drawing, the run SHALL go on.
 
 ### 2. Changes during a run
 
