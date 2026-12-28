@@ -19,6 +19,7 @@ Stage 4 makes the columns you draw run. You press Run, watch the groups light up
 | Settings you rarely need | In a Run settings window, out of sight until you look for it |
 | Saving | Every setting is saved with the drawing and in its checkpoints |
 | Dots for cells | In a grid |
+| Exporting | Spikes can be saved to a file, for analysis tools of your own |
 
 Small columns fire far too much on their own, which is why the calm switch exists. See Small columns.
 
@@ -31,6 +32,7 @@ Stage 4 is for watching a network run. The engine from stage 2 does the simulati
 | Run, pause, step, speed and start over | Long runs without the window, a later update |
 | Groups that glow, and columns as boxes that glow by layer | Wires that light up as spikes travel |
 | A chart of spikes, and firing rates | Reports and comparing two runs, stage 7 |
+| Exporting spikes and voltages to a file | Analyzing them inside the app |
 | Voltage traces from probes | Reading or writing Python on the screen, stage 5 |
 | Single cells and the connections of one cell | Real positions for cells, and wiring that depends on distance |
 | Sending a pulse into any group | Pictures or other data as input, stage 5 onwards |
@@ -123,7 +125,7 @@ All of these belong to the open file, and so do the speed, the step time and the
 | Both of these | Every checkpoint |
 | The run list: the drawing as the run began, then the pulses you sent and the changes you made, with their times | The layout file for the latest run, and every checkpoint |
 
-So opening a file, or going back to a checkpoint, brings back all its settings. The app itself remembers which panels are open, as in stage 3. The spikes of a run are not saved in stage 4, because they can be made again.
+So opening a file, or going back to a checkpoint, brings back all its settings. The app itself remembers which panels are open, as in stage 3. The spikes of a run are not saved in these files, because they can be made again. To keep them, export them.
 
 ### Repeating a run
 
@@ -133,6 +135,32 @@ The app keeps a list of every pulse you send and every value you change while a 
 - **After going back in time:** whatever came after that moment leaves the list too, as it is no longer part of the run. If the drawing’s values have changed since that moment, the list gets those changes at that moment.
 - **Your drawing:** repeating sets it back to the start of the run. One undo brings your version back.
 - **Start over is different:** it uses the drawing as it is now, with no pulses and no changes along the way.
+
+### Exporting spikes
+
+**More → Export spikes** writes the spikes of the current run to a file, for a program of your own to read. The run pauses while it writes.
+
+| Choice | Starts at |
+| --- | --- |
+| Kind of file | NumPy, `name.spikes.npz`, or a table, `name.spikes.csv` |
+| Groups | All of them, or only the selected ones |
+| Time | Everything that is kept, or a part you type |
+| Voltages from probes | Off. When on, they go in a second file |
+
+- **NumPy:** small and quick to read in Python. It also holds the name and size of every group, the time step, the seed and whether calm was on.
+- **Table:** one line per spike with `time_ms`, `group` and `cell`, for Excel, MATLAB or anything else. One second of full-size pd14 is about 255,000 spikes, or 5 MB.
+- **Names:** the same as on the canvas. A group inside a box has the box in front, such as `area1/L4.exc`. Cells count from 0.
+- **With saving off:** only the last part of the run is there to export. The window says from which moment, so raise the amount to keep before a run you want to export whole.
+
+Reading the NumPy file:
+
+```python
+import numpy as np
+
+data = np.load("my-column.spikes.npz")
+l4 = data["group"] == list(data["names"]).index("L4.exc")
+print(data["time_ms"][l4], data["cell"][l4])
+```
 
 ## Small columns
 
@@ -308,6 +336,7 @@ workbench/
   activity.py    from spikes to brightness, with no window code
   spikes.py      the chart, rates and voltages
   cells.py       one dot per cell, and its connections
+  export.py      spikes and voltages to a file
 ```
 
 ## Requirements
@@ -384,6 +413,13 @@ workbench/
 - 8.5 The app SHALL record every pulse and every change of a value during a run, with its time.
 - 8.6 WHEN a run is repeated, also after reopening the file or from a checkpoint, the spikes SHALL be exactly the same.
 
+### 9. Exporting spikes
+
+- 9.1 WHEN the user exports, the file SHALL hold every kept spike of the chosen groups and time, and no others.
+- 9.2 Both kinds of file SHALL hold the same spikes.
+- 9.3 IF spikes from the chosen time were dropped, THEN the app SHALL say from which moment they are kept before it writes.
+- 9.4 Exporting SHALL NOT change the run.
+
 ## Tests
 
 All of these run on Windows and Linux on GitHub, with no screen attached.
@@ -400,6 +436,7 @@ All of these run on Windows and Linux on GitHub, with no screen attached.
 | Repeating a run | Runs with random pulses, changes and jumps back in time give the same spikes when repeated, also after closing and reopening the file |
 | Saving settings | Every setting is changed, saved, reopened and brought back from a checkpoint with the same value |
 | Saving the network | Runs with saving often, rarely and off, and with and without drawing, give the same spikes, and going back works in all of them |
+| Exporting | Both kinds of file, read back, match the engine’s own spikes exactly, for all groups, for some, and with old spikes dropped |
 | A pulse through the layers | Averaged over 20 pulses into the thalamus of `two-areas`, L4 fires first, then L2/3 and L5, each clearly above its usual rate |
 | Window keeps answering | It redraws at least 20 times a second while pd14 with 20,000 cells is built and run. I check full size separately, because it needs 6.2 GB of memory |
 | Random clicking | Random clicks, edits, runs and jumps in time never cause an error |
@@ -415,7 +452,7 @@ So you will sometimes send a pulse and see it die out. That is how this network 
 2. The runner: build, run, pause, step, speed, start over and saving settings, with no window. *Requirements 1 and 8*
 3. Changes during a run, pulses, and repeating a run. *Requirements 2 and 8*
 4. The run bar, the Run settings window, the calm sign, its note, and the glow, for groups and for boxes. *Requirements 3 and 7*
-5. The spike chart, rates and voltages. *Requirement 4*
+5. The spike chart, rates, voltages and exporting. *Requirements 4 and 9*
 6. Going back in time. *Requirement 6*
 7. Cells and the connections of one cell. *Requirement 5*
 8. Watching inside a box, and the new versions of `pd14` and `two-areas`.
@@ -439,6 +476,7 @@ Every question is settled, as of Dec 27, and all of it is worked into the spec a
 | Skipping the drawing for machine learning | Yes, as a setting in Run settings and not a button |
 | Remembering pulses and changes | Yes, with Repeat this run |
 | Where settings belong | To each file, with a button to use them for new drawings |
+| Exporting spikes | Yes, for analysis tools of your own |
 
 ## Sources
 
