@@ -15,7 +15,7 @@ Stage 4 makes the columns you draw run. You press Run, watch the groups light up
 | Speed | Slow motion at first, with a slider up to full speed |
 | Going back | Drag back to any moment of the run, and carry on from there |
 
-One thing in this spec is new to you: small columns need a setting that keeps them calm. See Small columns.
+One thing in this spec is new to you: small columns fire far too much, so there is a switch that calms them. See Small columns.
 
 ## Scope
 
@@ -30,7 +30,7 @@ Stage 4 is for watching a network run. The engine from stage 2 does the simulati
 | Single cells and the connections of one cell | Real positions for cells, and wiring that depends on distance |
 | Sending a pulse into any group | Pictures or other data as input, stage 5 onwards |
 | First-order and higher thalamus, as drawn | Learning while running, stage 7 |
-| Small columns that fire at realistic rates | Switching a part off with one click, stage 7 |
+| A switch that calms small columns | Switching a part off with one click, stage 7 |
 
 **Done means:** you send a pulse into the thalamus of `two-areas` and see it reach L4 first, then L2/3 and L5. This is checked over 20 pulses, because a single pulse sometimes dies out.
 
@@ -68,7 +68,7 @@ Holding Space and dragging still moves the canvas, as in stage 3.
 | Change | What happens |
 | --- | --- |
 | Neuron settings, dendrite settings, weights, delays, background rate, stimulator size | Used from the next step on |
-| Number of cells, chance of connecting, neuron model, seed, step size, adding or removing anything except a probe or a recorder | The run starts over |
+| Number of cells, chance of connecting, neuron model, seed, step size, the calm switch, adding or removing anything except a probe or a recorder | The run starts over |
 | Names, colours, positions, wire paths, notes, probes, recorders | Nothing, the run goes on |
 
 - **Settings with a spread:** each cell keeps its own place in the spread. A cell that was a little above the old mean ends up a little above the new one.
@@ -87,18 +87,39 @@ A small copy of a large column goes wild unless something makes up for the missi
 
 I ran pd14 at 2,000 cells for half a second to see how much this matters. Rates are spikes per second per cell:
 
-| Group | Full size, 77,169 cells | 2,000 cells today | 2,000 cells, inputs kept |
+| Group | Full size, 77,169 cells | 2,000 cells today | 2,000 cells, calm switch on |
 | --- | --- | --- | --- |
 | L23.exc | 1.1 | 35 | 7.7 |
 | L4.exc | 4.5 | 78 | 4.7 |
 | L5.exc | 7.6 | 87 | 18.5 |
 | L6.exc | 1.1 | 104 | 1.5 |
 
-With today’s version every group would glow all the time and a pulse would be invisible. So stage 4 adds one setting to a column, **Keep inputs as at**, with a number of cells. Each cell then gets as many inputs as it would in a column of that size, by connecting to the same cells more than once.
+With today’s version every group would glow all the time and a pulse would be invisible.
+
+### The switch
+
+**Calm small columns** is a switch in the run bar. When it is on, each cell gets as many inputs as it would in the full-size column, by connecting to the same cells more than once.
+
+- **Full size:** the settings of a column hold the number of cells to copy, such as 77,169 for pd14. Without that number the switch does nothing.
+- **One or all:** the switch in the run bar covers every column in the drawing. Each column also has its own in its settings.
+- **Flipping it:** the run starts over with the same seed, so you can compare calm and wild directly.
+- **Always visible:** while it is on, the run bar says **Calm**, so you never mistake a calmed column for a faithful one.
+
+### What it gets wrong
+
+A calmed column is good for watching pulses and trying ideas. It is not a faithful small copy, so use a larger column for any result you want to trust.
+
+- **Too few different cells:** each cell in full-size pd14 has about 3,900 inputs. With 2,000 cells, that means about 2 connections per pair on average, and more for some pairs.
+- **Firing together:** one cell’s spikes then count several times over, so the column fires in bursts together more than it should.
+- **One connection per pair would not fix this:** a cell could get at most about 2,000 inputs, and making each one stronger gives a few cells the same large say.
+
+A few double connections are normal. The published pd14 column allows them too, but at full size they are rare.
+
+### Details
 
 - **How close it gets:** close to the real rates but not equal, and closer with more cells. At 8,000 cells, L23.exc is at 2.4.
 - **What it costs:** more connections. Building 2,000 cells takes about 1 s instead of almost nothing.
-- **On or off:** a new column has it off. `pd14` and `two-areas` get it set to 77,169, and the columns in `two-areas` grow from 500 to 2,000 cells.
+- **On or off:** a new column has it off. `two-areas` starts with it on, and its columns grow from 500 to 2,000 cells. `pd14` gets its full size filled in, so the switch works as soon as you shrink it. At full size it changes nothing.
 - **Other wiring rules:** a rule that allows each pair only one connection cannot exceed every cell connecting to every other. The settings then show how many inputs each cell really gets.
 
 ## Groups that light up
@@ -207,7 +228,7 @@ spikes and voltages
 ### Additions to earlier stages
 
 - **Engine:** the spikes since a given step, the connections of one cell in either direction, probes added during a run, new values for a setting with a spread, and building that leaves the window free and can be cancelled. This becomes engine 0.2.0, with a new download.
-- **File format:** one new field on a column, for **Keep inputs as at**. Older files still open and run as before.
+- **File format:** two new fields on a column, its full size and **Calm small columns**. Older files still open and run as before.
 - **Going faster later:** the runner only asks the engine for steps. The long-run update can use the same engine without a window.
 
 ### New files
@@ -270,9 +291,11 @@ workbench/
 
 ### 7. Small columns
 
-- 7.1 WHERE **Keep inputs as at** is set, each cell SHALL get on average as many inputs as in a column of that size.
-- 7.2 WHERE it is not set, a file SHALL give exactly the same spikes as before stage 4.
+- 7.1 WHERE **Calm small columns** is on and a full size is given, each cell SHALL get on average as many inputs as in a column of that size.
+- 7.2 WHERE it is off, a file SHALL give exactly the same spikes as before stage 4.
 - 7.3 IF a wiring rule cannot give that many inputs, THEN the settings SHALL show how many each cell gets.
+- 7.4 WHEN the switch is flipped, the run SHALL start over with the same seed.
+- 7.5 WHILE any column in the drawing is calmed, the run bar SHALL say so.
 
 ## Tests
 
@@ -286,7 +309,7 @@ All of these run on Windows and Linux on GitHub, with no screen attached.
 | Going back | Random jumps back and forth, then running again, give the same spikes as one straight run |
 | Glow | Known spikes give the brightness worked out by hand, and no spike is missed at high speed |
 | One cell’s connections | They match the engine’s full list, in both directions |
-| Small columns | At 2,000 cells, the average number of inputs per cell is within 1% of full size, and older files give the same spikes as before |
+| Small columns | At 2,000 cells, the average number of inputs per cell is within 1% of full size with the switch on. With it off, older files give the same spikes as before |
 | A pulse through the layers | Averaged over 20 pulses into the thalamus of `two-areas`, L4 fires first, then L2/3 and L5, each clearly above its usual rate |
 | Window keeps answering | It redraws at least 20 times a second while pd14 with 20,000 cells is built and run. I check full size separately, because it needs 6.2 GB of memory |
 | Random clicking | Random clicks, edits, runs and jumps in time never cause an error |
@@ -298,7 +321,7 @@ So you will sometimes send a pulse and see it die out. That is how this network 
 
 ## Tasks
 
-1. The engine additions, then **Keep inputs as at**, and check both against stage 2’s tests. *Requirement 7*
+1. The engine additions, then the switch **Calm small columns**, and check both against stage 2’s tests. *Requirement 7*
 2. The runner: build, run, pause, step, speed and start over, with no window. *Requirement 1*
 3. Changes during a run, and pulses. *Requirement 2*
 4. The run bar and the glow, for groups and for boxes. *Requirement 3*
@@ -316,7 +339,7 @@ You can watch groups glow after task 4 and open single cells after task 7.
 
 Everything has a suggested answer, so building can start with “yes to all”.
 
-- [ ] Turn on **Keep inputs as at** for `pd14` and `two-areas`? I suggest yes, or a pulse cannot be seen.
+- [ ] Should **Calm small columns** start switched on in `two-areas`? I suggest yes, or a pulse cannot be seen. You can flip it at any time.
 - [ ] Should a pulse be 4 quick spikes by default? I suggest yes, because one spike usually dies out.
 - [ ] Should the starting speed be 100 times slower than life? I suggest yes. You can move the slider at any time.
 
