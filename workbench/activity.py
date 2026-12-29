@@ -56,6 +56,13 @@ class Places:
             self.boxes[box] = {name: layers[name] for name in sorted(layers, key=deep.index)}
         self.lights = self.parts | {(box, layer): pieces for box, layers in self.boxes.items() for layer, pieces in layers.items()}
 
+    def cell_of(self, on, cell):
+        """(part, its cell) of what a probe listens to. In a split layer, a group has several parts."""
+        start = 0 if on in self.groups else self.parts[on][0][1]
+        group = on if on in self.groups else self.parts[on][0][0]
+        return next((path, start + cell - low) for path, [(g, low, high)] in self.parts.items()
+                    if g == group and low <= start + cell < high)
+
     def under(self, name):
         """The parts that a name on the canvas stands for: a group, one half of it, or a whole box."""
         return [p for p in self.order if p == name or p.startswith((name + "/", name + "@"))]

@@ -54,7 +54,7 @@ class Live:
         self.run, self.time, self.kept_from = 0, 0.0, 0.0
         self.places = self.glow = self.flat = None
         self.moment = None              # the earlier moment that is shown, or None for the present
-        self.probed = {}
+        self.probed, self.probe_at = {}, {}
         self.version = 0                # of the runner's list, as last saved
         self.history = History()
         self.settle()
@@ -118,12 +118,13 @@ class Live:
             self.glow.peak = dict(self.glow.level)
 
     def _find_probes(self):
-        """Which group and cell each probe listens to."""
-        self.probed = {}
+        """Which cell each probe listens to: its number in the engine's group, and in the part on the canvas."""
+        self.probed, self.probe_at = {}, {}
         for d in self.flat["devices"] if self.flat else ():
             if d["kind"] == "probe":
                 group, low = (d["on"], 0) if d["on"] in self.places.groups else self.places.parts[d["on"]][0][:2]
                 self.probed[d["path"]] = group, low + d["cell"]
+                self.probe_at[d["path"]] = self.places.cell_of(d["on"], d["cell"])
 
     def kind_of(self, group):
         return next((self.places.kind[p] for p, [(g, _, _)] in self.places.parts.items() if g == group), "")

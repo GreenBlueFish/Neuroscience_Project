@@ -16,6 +16,7 @@ from PySide6.QtWidgets import QApplication, QComboBox, QLineEdit, QPlainTextEdit
 from workbench import checkpoints, ends, symbols
 from workbench import view as V
 from workbench.canvas import PART_DATA, Bend, Canvas, HandWire, gap, level, upright
+from workbench.document import without_probes
 from workbench.route import crosses
 
 LEFT, MIDDLE = Qt.MouseButton.LeftButton, Qt.MouseButton.MiddleButton
@@ -1223,7 +1224,7 @@ def test_a_monkey_at_the_mouse(window, hand, folder, seed, name, monkeypatch):
             assert c.lines_of.keys() == window.document.view.lines.keys()
     c.cancel()
     window.save_all()
-    assert read(window.document.path, allow_problems=True) == json.loads(json.dumps(window.document.chip))
+    assert read(window.document.path, allow_problems=True) == json.loads(json.dumps(without_probes(window.document.state)["chip"]))
     while window.document.done:
         window.document.undo()
     assert json.dumps(window.document.state) == start

@@ -55,11 +55,12 @@ class Charts:
 
     def _new(self, theme):
         chart = SpikeChart(theme)
-        for signal in (chart.looked, chart.picked, chart.named):
+        for signal in (chart.looked, chart.picked, chart.named, chart.wanted):
             signal.connect(lambda *_: self.bring_up(chart))         # this one is connected first, so it goes first
         chart.looked.connect(self.window_.runbar.look_at)
         chart.picked.connect(self.window_.pick_spike)
         chart.named.connect(self.name_probe)
+        chart.wanted.connect(self.window_.show_probe)
         chart.asked.connect(lambda name, spot: self.menu(chart, name).popup(spot))
         return chart
 
@@ -143,9 +144,12 @@ class Charts:
         if name:
             menu.addAction("Open in a new window", lambda: self.open([name]))
             if name in self.home.live.probed:
+                menu.addAction("Show its cell", lambda: self.window_.show_probe(name))
                 menu.addAction("Rename", lambda: chart.edit_name(name))
             if apart:
                 menu.addAction("Take out of this window", lambda: self.change(chart, [r for r in chart.rows if r != name]))
+            if name in self.home.live.probed and name in self.home.document.names():
+                menu.addAction("Delete this probe", lambda: self.home.document.delete([name]))
         if apart:
             places, probes = self.there_is()
             more = menu.addMenu("Add")

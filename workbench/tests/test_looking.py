@@ -12,6 +12,7 @@ pytest.importorskip("colengine", reason="the engine is not installed here")
 from colengine import Engine
 from colfile import flatten, read
 from PySide6.QtCore import QPoint, QPointF, Qt
+from PySide6.QtGui import QMouseEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QLineEdit
 from workbench import checkpoints
@@ -269,8 +270,6 @@ def test_a_probe_can_have_any_name(running):
     live = w.page.live
     assert live.run == run and len(live.runner.traces["probe"][1]) == rows + 50         # it went on recording
     assert set(voltages(live, 0, 25)) == {"Relay, cell 3!", "probe2"}
-    d.save()
-    assert Document.open(d.path).view.parts["probe"].label == "Relay, cell 3!"
     d.undo()
     assert w.chart.label("probe") == "probe" == other.title.text()
     d.redo()
@@ -493,6 +492,96 @@ def test_a_window_whose_drawing_is_behind_another(running, folder):
     assert w.page is first and first.live.moment == 10
 
 
+def test_seeing_where_a_probe_is(areas):
+    w, bar = areas, areas.runbar
+    w.show(), w.show_panel("spikes", True)
+    w.open_cells("relay_higher"), settle(w)
+    dots = w.cells.dots
+    [frame] = dots.frames()
+    spot = QPoint(*(round(v) for v in dots.spot(frame, 7)))
+    double = QMouseEvent(QMouseEvent.Type.MouseButtonDblClick, QPointF(spot), dots.mapToGlobal(QPointF(spot)), LEFT, LEFT, NONE)
+    QTest.mouseClick(dots, LEFT, NONE, spot), QApplication.sendEvent(dots, double)     # the first click moves the dots
+    rest(w)
+    live = w.page.live
+    assert live.probe_at == {"probe": ("relay_higher", 7)} and w.cells.ring == ("relay_higher", 7)
+    dots.grab()
+    QApplication.sendEvent(dots, double), rest(w)
+    assert len(live.probed) == 1 and "already" in w.statusBar().currentMessage()            # no second one
+    w.document.add_probe("area2/L4.exc", 30), bar.step(3), rest(w)
+    w.open_cells("trn"), settle(w)
+    name, top, high = w.chart.bands()[-1]
+    press(w.chart, 300, top + high / 2), rest(w)
+    assert name == "probe2" and w.cells.ring == ("area2/L4.exc", 30) and w.cells.groups[0] == "area2/L4.exc"
+    assert live.moment is None                                                              # still at the present
+    pick(w.charts.menu(w.chart, "probe"), "Show its cell"), rest(w)
+    assert w.cells.ring == ("relay_higher", 7)
+    w.canvas.asked_cells.emit("probe2", False), rest(w)
+    assert w.cells.ring == ("area2/L4.exc", 30)
+    w.chart.grab()
+
+
+def test_a_probe_in_a_split_layer_and_before_a_run(window, folder):
+    window.open(folder / "pd14.col.json")
+    d = window.document
+    d.split("L23")
+    d.add_probe("L23.exc", 3), d.add_probe("L23.exc@L3", 5)
+    window.show_probe("probe2")
+    assert window.cells.ring == ("L23.exc@L3", 5)
+    window.show_probe("probe")
+    assert window.cells.ring == ("L23.exc@L2", 3)
+
+
+def test_probes_last_until_the_drawing_is_closed(window, folder):
+    path = folder / "pd14.col.json"
+    chip = read(path)
+    window.open(path)
+    d = window.document
+    d.add_probe("L4.exc", 1), d.label_probe("probe", "Mine"), d.save()
+    assert read(path) == chip and "probe" in d.names() and not d.dirty          # it is not in the file, but still here
+    assert not Document.open(path).state["labels"]
+    window.close_tab(0), window.open(path)
+    assert "probe" not in window.document.names()
+
+
+def test_a_file_with_probes_of_its_own(window, folder):
+    path = folder / "pd14.col.json"
+    chip = read(path)
+    chip["devices"].append({"id": "probe", "kind": "probe", "on": "L4.exc", "cell": 1})
+    path.write_text(json.dumps(chip))
+    before = path.read_bytes()
+    window.open(path)
+    d = window.document
+    assert "probe" not in d.names() and not d.dirty and not d.done and path.read_bytes() == before
+
+
+def test_a_probe_in_a_column_does_not_reach_its_copies(areas, folder):
+    """The copy can have fewer cells than the probe wants."""
+    w, home = areas, areas.page
+    w.open(folder / "pd14.col.json")
+    w.document.add_probe("L23.exc", w.document.network.flat()["groups"][0]["cells"] - 1)
+    w.save_all(), w.look_outside()
+    w.tabs.setCurrentWidget(home)
+    home.document.refresh()
+    assert not home.document.check()[0]
+
+
+def test_deleting_a_probe_from_a_chart(running):
+    w, bar = running, running.runbar
+    w.document.add_probe("L4.exc", 1), w.document.add_probe("L5.exc", 2)
+    bar.step(20), rest(w)
+    other, run = w.charts.open(["probe", "L4.exc"]), w.page.live.run
+    pick(w.charts.menu(other.chart, "probe"), "Delete this probe")
+    rest(w), bar.step(5), rest(w)
+    live = w.page.live
+    assert live.run == run and live.time == 25 and list(live.probed) == ["probe2"]      # the run went on
+    assert "probe" not in w.document.names() and "probe" not in w.chart.rows
+    assert [name for name, *_ in other.chart.bands()] == ["L4.exc"]
+    w.chart.grab(), other.chart.grab()
+    assert "Delete this probe" not in [a.text() for a in w.charts.menu(w.chart, "L4.exc").actions()]
+    w.document.undo(), rest(w)
+    assert "probe" in w.chart.rows and live.run == run
+
+
 def test_a_window_before_the_first_run(window, folder):
     window.open(folder / "pd14.col.json")
     window.document.add_probe("L4.exc", 1)
@@ -644,7 +733,15 @@ def test_random_looking(areas, seed):
     def name():
         probes = [i["id"] for i in home.document.chip.get("devices", ()) if i["kind"] == "probe"]
         probes and w.charts.name_probe(rng.choice(probes), rng.choice(["One", "Two words", "", "probe"]))
-    jobs = [menu, menu, name, bar.toggle, bar.toggle, lambda: bar.step(3), bar.start_over, bar.pulse, edit, bar.repeat,
+    def double():
+        if w.cells.groups:
+            g = rng.choice(w.cells.groups)
+            w.cells.asked_probe.emit(g, rng.randrange(w.cells.sizes[g]))
+
+    def where():
+        rows = [n for n, *_ in w.chart.bands() if n in home.live.probed]
+        rows and w.chart.wanted.emit(rng.choice(rows))
+    jobs = [menu, menu, double, where, name, bar.toggle, bar.toggle, lambda: bar.step(3), bar.start_over, bar.pulse, edit, bar.repeat,
             lambda: bar.look_at(rng.random() * (home.live.time if home.live else 1)), lambda: bar.look_at(1e9),
             lambda: w.canvas.choose(rng.choice([None, *w.document.view.parts])),
             lambda: w.open_cells(group(), rng.random() < 0.5), ring, ring, w.cells.into.click, w.cells.out.click, w.cells.probe.click,

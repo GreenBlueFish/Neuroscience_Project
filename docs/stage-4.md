@@ -254,6 +254,10 @@ A probe on the canvas adds a voltage line under the spike chart, with one line f
 
 - **Without a probe:** ring a cell in Cells and choose **Add a probe here**. Adding a probe does not start the run over, because it only listens. Its line begins at that moment.
 - **Names:** double-click the name of a probe in a chart, or use Name in the settings, to call it anything you like. The name is part of the drawing and not of the network, so the recording goes on. Python still uses the name in the column file.
+- **Quicker:** double-click a cell in Cells to put a probe on it.
+- **Where it is:** the cell is named under the name of the probe, and has a square around it in Cells. Click a probe in the chart, or double-click it on the canvas, to go to its cell.
+- **How long:** probes last until you close the drawing. They are not saved in the column file, so a drawing opens without them and other drawings that use the column never see them. A checkpoint keeps them.
+- **Deleting:** right-click the row of a probe in any chart and choose **Delete this probe**. The run goes on, and Ctrl+Z brings the probe back, recording from then on.
 - **Spikes in the line:** the engine records the voltage just after a spike, which is the reset value. A short upright mark is drawn at each spike so you can see it.
 - **Recorders:** a recorder on the canvas picks which groups the chart at the bottom shows.
 

@@ -40,7 +40,7 @@ class Dots(QWidget):
         super().__init__()
         self.panel = panel
         self.zoom, self.shift = 1.0, QPointF(0, 0)
-        self.held = self.point = None
+        self.held = self.point = self.pressed = None
         self.setMouseTracking(True)
         self.setMinimumSize(120, 120)
 
@@ -102,6 +102,7 @@ class Dots(QWidget):
 
     def mousePressEvent(self, event):
         self.held = event.position(), self.shift, False
+        self.pressed = self.cell_at(event.position())
 
     def mouseMoveEvent(self, event):
         self.point = event.position()
@@ -122,7 +123,9 @@ class Dots(QWidget):
                 self.clicked.emit(*found)
 
     def mouseDoubleClickEvent(self, event):
-        if not self.cell_at(event.position()):
+        if self.pressed:                    # the first click can have moved the dots, so go by what it hit
+            self.panel.asked_probe.emit(*self.pressed)
+        else:
             self.zoom, self.shift = 1.0, QPointF(0, 0)
             self.update()
 
@@ -151,6 +154,14 @@ class Dots(QWidget):
         self._lines(painter, frames)            # under the dots, so that every flash can be seen
         for frame in frames:
             self._group(painter, frame)
+        for group, cell in panel.live.probe_at.values() if panel.live else ():
+            for frame in frames:
+                if frame[0] == group:               # a square around each cell with a probe
+                    x, y = self.spot(frame, cell)
+                    r = max(frame[6] * 0.55, 4)
+                    painter.setPen(QPen(t.color("ink"), 1.4))
+                    painter.setBrush(Qt.BrushStyle.NoBrush)
+                    painter.drawRect(QRectF(x - r, y - r, 2 * r, 2 * r))
         if panel.ring:
             for frame in frames:
                 if frame[0] == panel.ring[0]:
@@ -275,7 +286,7 @@ class CellsPanel(QWidget):
         self.asked_and_known = False                    # the engine has answered for this cell
         self.dots = Dots(self)
         self.dots.clicked.connect(self.choose)
-        self.hint = QLabel("Click a cell to see its connections", objectName="note")
+        self.hint = QLabel("Click a cell to see its connections. Double-click to add a probe", objectName="note")
         self.out = QToolButton(text="Connects to", objectName="tab", checkable=True, checked=True,
                                toolTip="Show the cells that the ringed cell sends spikes to")
         self.into = QToolButton(text="Gets input from", objectName="tab", checkable=True,
@@ -357,6 +368,13 @@ class CellsPanel(QWidget):
         self._show_ring()
         self.asked.emit()
         self.dots.update()
+
+    def show_cell(self, group, cell):
+        """Open this group and ring this cell, large enough to be seen."""
+        self.open(group)
+        if self.ring != (group, cell):
+            self.choose(group, cell)
+        self.dots.show_cell(group, cell)
 
     def turn(self, incoming):
         """Show what sends to the ringed cell, or what it sends to."""

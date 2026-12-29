@@ -42,8 +42,9 @@ to install that.
   dot to see lines to the cells it connects to. **Gets input from** shows the other direction. Click a
   group's name under the dots to see the lines to that group. Or click a spike to go straight to its
   cell and moment.
-- **Voltages:** click a cell and press **Add a probe here**. Double-click the name of the probe in the
-  chart to call it anything you like.
+- **Voltages:** double-click a cell to put a probe on it. The square around a dot shows where a probe
+  is, and clicking the probe in the chart takes you there. Double-click its name in the chart to call it
+  anything you like, or right-click its row to delete it. Probes last until you close the drawing.
 - **Charts in their own windows:** the chart at the bottom always shows everything. **New window** above
   it opens what is selected in a window of its own, or everything if nothing is. Or right-click one row
   to open just that. A window shows only what you picked for it. Right-click in it to add a probe or a

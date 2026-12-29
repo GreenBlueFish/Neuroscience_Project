@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (QDialog, QDialogButtonBox, QFileDialog, QFormLayo
 
 from . import checkpoints, symbols
 from . import view as V
+from .activity import Places
 from .canvas import PART_DATA, Canvas
 from .charts import Charts
 from .document import Document, Refused
@@ -450,6 +451,8 @@ class Window(QMainWindow):
         page = self.page
         if not page:
             return
+        if name in page.document.view.parts and page.document.view.parts[name].kind == "probe":
+            return self.show_probe(page.prefix + name)
         self._look_at_cells()
         self.cells.open(page.prefix + name, beside)
         if self.cells.groups:
@@ -527,9 +530,33 @@ class Window(QMainWindow):
             page.canvas.viewport().update()
 
     def _add_probe(self, group, cell):
-        home = self.runbar.home
-        name = home.document.add_probe(group, cell)
-        self.say(f"{name} records cell {cell} of {group} from now on. Its voltage is in the chart at the bottom.")
+        """A probe on this cell, unless it has one. Either way the cell stays ringed."""
+        document = self.runbar.home.document
+        old = next((name for name, at in self._probes().items() if at == (group, cell)), None)
+        name = old or document.add_probe(group, cell)
+        words = "already records" if old else "records"
+        self.say(f"{document.state['labels'].get(name, name)} {words} cell {cell} of {group}. "
+                 "Its voltage is in the chart at the bottom.")
+        if self.cells.ring != (group, cell):
+            self.cells.choose(group, cell)
+
+    def _probes(self):
+        """{probe: (group, cell)} as the drawing is now, also before the first run."""
+        document = self.runbar.home.document
+        flat = None if document.check()[0] else document.network.flat()
+        if not flat:
+            return {}
+        places = Places(flat)
+        return {d["path"]: places.cell_of(d["on"], d["cell"]) for d in flat["devices"] if d["kind"] == "probe"}
+
+    def show_probe(self, name):
+        """Show the cell a probe listens to, in Cells."""
+        found = self._probes().get(name)
+        if not found:
+            return self.say("This probe does not listen to a cell yet. Look at the problems first.")
+        self._look_at_cells()
+        self.show_panel("cells", True)
+        self.cells.show_cell(*found)
 
     def _set_cell(self, group, cell, name, value):
         live = self.runbar.live
@@ -542,11 +569,8 @@ class Window(QMainWindow):
         """A spike was clicked, so show that cell at that moment."""
         self.runbar.look_at(moment)
         self._look_at_cells()
-        self.cells.open(group)
         self.show_panel("cells", True)
-        if self.cells.ring != (group, cell):
-            self.cells.choose(group, cell)
-        self.cells.dots.show_cell(group, cell)
+        self.cells.show_cell(group, cell)
         self.runbar._seen = None
 
     def ask_models(self):
@@ -723,7 +747,9 @@ class Window(QMainWindow):
                 self.tabs.setCurrentWidget(page)
                 return page
         try:
-            return self._add(Document.open(path))
+            document = Document.open(path)
+            document.forget_probes()                # you add the ones you want each time
+            return self._add(document)
         except ChipError as error:
             self.tell(f"{path.name} cannot be opened", f"{error}\n\nThe file was left as it is.")
         except OSError as error:

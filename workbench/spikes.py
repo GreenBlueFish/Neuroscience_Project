@@ -42,6 +42,7 @@ class SpikeChart(QWidget):
     looked = Signal(float)              # the marker was put at this moment
     picked = Signal(str, int, float)    # a spike was clicked: its group, cell and moment
     named = Signal(str, str)            # a probe was given a name
+    wanted = Signal(str)                # a probe was clicked, to see its cell
     asked = Signal(str, QPoint)         # a right click on this row, or on "", at this place on the screen
 
     def __init__(self, theme):
@@ -62,8 +63,8 @@ class SpikeChart(QWidget):
         self.setMinimumHeight(0)
         self.setMouseTracking(True)
         self.setToolTip("Turn the wheel to zoom in time, and drag to move. Click a spike to see its cell. "
-                        "Drag along the times at the bottom to look back in time. Double-click the name of a "
-                        "probe to change it")
+                        "Drag along the times at the bottom to look back in time. Click a probe to see "
+                        "its cell, and double-click its name to change it")
 
     def range(self):
         """The times at the two edges."""
@@ -138,8 +139,11 @@ class SpikeChart(QWidget):
         held, self.held = self.held, None
         if held and held != "marker" and not held[2][1:]:
             found = self.spike_at(event.position())
+            name = self.row_at(event.position())[0]
             if found:
                 self.picked.emit(*found)
+            elif name and name in self.live.probed and event.button() == Qt.MouseButton.LeftButton:
+                self.wanted.emit(name)
 
     def spike_at(self, spot):
         """(group, cell, moment) of the spike nearest to a point, or None."""
@@ -252,8 +256,16 @@ class SpikeChart(QWidget):
             painter.setFont(font)
             painter.setPen(t.color("accent" if name in self.marked else "ink"))
             words = painter.fontMetrics().elidedText(self.label(name), Qt.TextElideMode.ElideLeft, LEFT - 18)
-            painter.drawText(QRectF(8, top, LEFT - 16, high), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight, words)
-            if name in self.live.probed:
+            probe = name in self.live.probed
+            side = Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight
+            painter.drawText(QRectF(8, top - 8 * probe, LEFT - 16, high), side, words)
+            if probe:                                       # and under its name, the cell it listens to
+                font.setPixelSize(10)
+                painter.setFont(font)
+                painter.setPen(t.color("faded"))
+                words = "cell {1} of {0}".format(*self.live.probe_at[name])
+                words = painter.fontMetrics().elidedText(words, Qt.TextElideMode.ElideMiddle, LEFT - 12)
+                painter.drawText(QRectF(4, top + 7, LEFT - 12, high), side, words)
                 self._voltage(painter, name, top, high, start, end)
                 continue
             [(group, low, up)] = self.live.places.parts[name]

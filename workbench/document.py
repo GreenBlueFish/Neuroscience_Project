@@ -239,6 +239,10 @@ class Document:
                 self.set(("positions", name), [round(x, 1), round(y, 1)])
             return name
 
+    def forget_probes(self):
+        """For a file that has probes of its own. It is only written again with the next edit."""
+        self.state = self._saved = without_probes(self.state)
+
     def label_probe(self, name, text):
         """Call a probe anything you like. It is how the probe is shown, so its recording goes on."""
         text, labels = text.strip(), self.state["labels"]
@@ -954,12 +958,12 @@ class Document:
             return True
         if self.changed_outside():
             return False
-        old = self._saved
+        old, now = self._saved, without_probes(self.state)
         if old is None or old["chip"] is not self.chip:
-            save(self.chip, self.path)
+            save(now["chip"], self.path)
         if old is None or any(old[k] is not self.state[k] for k in DRAWING):
-            if any(self.state[k] for k in DRAWING) or layout_path(self.path).exists():
-                save_canvas(self.state, self.path)
+            if any(now[k] for k in DRAWING) or layout_path(self.path).exists():
+                save_canvas(now, self.path)
         self._saved, self._stamp = self.state, self._look()
         return True
 
@@ -979,6 +983,21 @@ class Document:
     def replace(self, state, label):
         with self.step(label):
             self.state = dict(state)
+
+
+def without_probes(state):
+    """What is saved. Probes are for looking, so they last until the drawing is closed.
+
+    In the file they would also turn up in every other drawing that uses this column.
+    """
+    chip = state["chip"]
+    probes = {item["id"] for item in V.items(chip, "devices") if item.get("kind") == "probe"}
+    if not probes:
+        return state
+    rest = [item for item in chip["devices"] if not (isinstance(item, dict) and item.get("id") in probes)]
+    chip = {k: v for k, v in chip.items() if k != "devices"} | ({"devices": rest} if rest else {})
+    return state | {"chip": chip} | {table: {k: v for k, v in state[table].items() if k not in probes}
+                                     for table in ("positions", "colors", "labels")}
 
 
 def _base(ref):

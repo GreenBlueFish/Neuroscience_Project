@@ -867,7 +867,7 @@ class Canvas(QGraphicsView):
         if key:
             if self.part(key).group == "chip":
                 self.opened.emit(self.part(key).id)
-            elif self.part(key).group == "cell":
+            elif self.part(key).group == "cell" or self.part(key).kind == "probe":
                 self.asked_cells.emit(key, bool(event.modifiers() & Qt.KeyboardModifier.ShiftModifier))
             return
         line = self.line_at(where)
