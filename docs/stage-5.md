@@ -57,7 +57,20 @@ Ten cells saw two patterns that share half of their inputs. In each trial a fift
 
 So a cell has to fire sometimes before it can learn, but not for everything. Firing for roughly every second or third pattern is a good place to start. Cells with a dendrite of two parts, as pyramidal cells have in the app, learned as well: 91% to 100% in six tries.
 
-**One warning for stage 7.** I also switched learning on between L4 and L2/3 of a full column with 2,000 cells, at three settings and without the adaptive threshold. L2/3 stayed close to guessing: 57% before, 53% to 56% after. One likely reason is the calm setting. It multiplies connections, so each L2/3 cell gets about 990 of them from only 568 L4 cells, and all L2/3 cells hear nearly the same. Fewer and stronger connections, and the adaptive threshold, are the first things to try in stage 7.
+**Does it last, and does it grow?** I tried this with LIF cells and both helpers, three starts each unless noted:
+
+| What I tried | Right after practice |
+| --- | --- |
+| 5 patterns, 10 cells | 96% to 100% (guessing gives 20%) |
+| 10 patterns, 50 cells, two starts | 95% and 97% (guessing gives 10%) |
+| Two patterns, then 30 seconds of rest | 93% to 99% |
+| Two patterns, then 600 rounds of random input with learning on | 91% to 97% |
+| Two patterns, then 3,000 more practice trials, two starts | 97% and 99% |
+| All of one pattern first, then all of the other | 65% to 81% |
+
+The last row is a real weakness. Learning one thing after another works badly, because the second pattern takes over cells that the first one needed. So the lessons mix their patterns.
+
+**A whole column does not learn reliably yet.** This is the biggest open risk, and it belongs to stage 7. I let the connections from L4 to L2/3 learn in a column with 2,000 cells, in several ways. The best was a tenth of the connections, each ten times stronger, with the adaptive threshold. With three starts and 400 practice trials, L2/3 went from 66% to 84%, from 74% to 79%, and stayed at 72%. That is too uneven to count as learning. A lower cost per spike did not help.
 
 ## Scope
 
@@ -207,6 +220,23 @@ A wire that learns already carries a small square on the canvas.
 - **Spread out:** the settings of a learning wire show a small chart of how many connections have which weight, now and at the start.
 - **Cell by cell:** in Cells, the lines of a ringed cell already get thicker with their weight. They now follow the run, and blue or red says whether each one has grown or shrunk since the start.
 
+### Do the cells fire enough to learn?
+
+The settings of a learning wire show one line about the group it goes to, for example “Each cell fired for 33% of the patterns at the start: good for learning”. It is there because the starting weights decide so much.
+
+| At the start, a cell fires for | The line says |
+| --- | --- |
+| Less than 25% of the patterns | Too little. Most cells have nothing to learn from. Try larger weights |
+| 25% to 60% | Good for learning |
+| More than 60% | Too much. Cells grow strong to everything. Try smaller weights |
+
+- **What is counted:** the share of patterns for which a cell fires at least once, averaged over the group. It also says how many cells never fired.
+- **When:** over the first 50 patterns after the weights last started over. Later a cell should fire for fewer patterns, because it has become picky, so the later share is shown without a judgement.
+- **Both limits are settings of the wire.** They come from my trials with LIF cells and two patterns, and other tasks may need others.
+- **Without a Patterns part** there is nothing to take a share of. The line then only gives spikes per second.
+
+It is advice only, and never stops or changes anything.
+
 ### What happens to learned weights
 
 | You do this | The learned weights |
@@ -300,7 +330,7 @@ Each connection that learns needs about 24 bytes more memory, on top of 16 today
 
 ### Additions to the file format
 
-- **`spike_cost`** joins the STDP settings. A file without it means 0.
+- **`spike_cost`** joins the STDP settings. A file without it means 0. So do the two limits for how often cells should fire.
 - **`adaptive_threshold`** joins the settings of a group.
 - **`patterns`** joins the devices, and the name “signals” is reserved for later.
 
@@ -335,6 +365,7 @@ Older files open and run as before. This becomes engine 0.3.0, so **you will pub
 - 3.5 WHEN a run is repeated, every weight SHALL end the same. IF that run went on from a past moment while learning, or started from saved weights that were replaced since, THEN the app SHALL say that it cannot be repeated exactly.
 - 3.6 The app SHALL NOT limit or warn about how many connections learn.
 - 3.7 The user SHALL be able to save the latest weights, and to start over from them or from the starting weights.
+- 3.8 The app SHALL show how often the cells behind a learning wire fire, and whether that is too little, good or too much. The user SHALL be able to change both limits.
 
 ### 4. The lessons
 
@@ -356,11 +387,11 @@ All of these run on Windows and Linux on GitHub.
 | Lessons | All four, from five starts, for LIF and Izhikevich. The numbers are set before the test is run and are not adjusted to make it pass |
 | Twins | None of the twins learns, with a limit for each that is set before the test is run |
 | Going back | Random jumps to look back leave every weight as it was. Running on from the past starts with the latest weights. Saved weights come back exactly, and are refused when the connections differ |
-| Changes in a run | Each change in the table about learned weights does what its row says |
+| Changes in a run | Each change in the table about learned weights does what its row says. In lesson 4 with LIF cells, the line about firing says good, too little at half the weights and too much at double |
 | Pictures | The curve, the weight row and the spread are drawn to images, and I look at each one |
 | Reward slot | With the test-only reward rule, weights match a sum by hand. Without a reward, none of them change |
 
-**What the lessons cannot prove.** They show that the rule is right and that small groups can use it. They do not show that a whole column will learn. My one try at that failed, and stage 7 is where it gets solved.
+**What the lessons cannot prove.** They show that the rule is right and that small groups can use it. They do not show that a whole column will learn. My tries at that did not work reliably, and stage 7 is where it has to be solved.
 
 ## Tasks
 
@@ -368,10 +399,10 @@ All of these run on Windows and Linux on GitHub.
 2. STDP in the engine, checked by hand and against Brian2. *Requirement 1*
 3. The cost per spike and the adaptive threshold. *Requirement 2*
 4. Short-term change. *Requirement 2*
-5. The Patterns part and the four lessons with their twins. *Requirement 4*
+5. The Patterns part and the four lessons with their twins. Then the column trial again, on the real engine, so that you hear early how far away stage 7 is. *Requirement 4*
 6. Rules written in Python, and the slot for signals such as a reward. *Requirement 1*
 7. Going back in time, saving weights, repeating a run and changes during a run. *Requirement 3*
-8. The settings, the Learning switch and the three ways to watch weights. *Requirement 3*
+8. The settings, the Learning switch, the three ways to watch weights and the line about firing. *Requirement 3*
 9. All tests on both systems, then the pictures.
 
 Tasks 2 to 5 come before anything you can see, on purpose. If the lessons do not work, nothing after them matters.
