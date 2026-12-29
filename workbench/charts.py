@@ -148,10 +148,10 @@ class Charts:
                 menu.addAction("Rename", lambda: chart.edit_name(name))
             if apart:
                 menu.addAction("Take out of this window", lambda: self.change(chart, [r for r in chart.rows if r != name]))
-                box = name.rpartition("/")[0]
-                if box:
-                    menu.addAction(f"Take out all of {box}", lambda: self.change(
-                        chart, [r for r in chart.rows if not r.startswith(box + "/")]))
+                whole = name.rpartition("/")[0]
+                if whole:
+                    menu.addAction(f"Take out all of {whole}", lambda: self.change(
+                        chart, [r for r in chart.rows if not r.startswith(whole + "/")]))
             if name in self.home.live.probed and name in self.home.document.names():
                 menu.addAction("Delete this probe", lambda: self.home.document.delete([name]))
         if apart:
