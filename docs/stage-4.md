@@ -240,20 +240,22 @@ The brighter a group, the larger the share of its cells that just fired. A share
 
 Every spike is a dot. Time runs from left to right, and each group has its own band, in the order of the layers. Columns drawn as boxes follow one another.
 
-- **Selecting:** click a group on the canvas and only that group shows. Click a box to see all of its groups. Select nothing and every group shows, or only those a recorder points at.
+- **What it shows:** everything, whatever is selected: every group, or only those a recorder points at, and every probe. The names of what you select on the canvas turn blue.
 - **Which cells:** each band has a row for every cell. When a group has more cells than the band has pixels, several cells share a row and a darker dot means more spikes.
 - **Rates:** a switch turns the dots into a line of spikes per second for each group, averaged over 10 ms. You can change the 10 ms.
+- **Many rows:** a row never gets too thin to read. When they do not fit, the chart scrolls, with its bar or with the wheel over the names.
 - **Zooming:** the wheel zooms in time, just as on the canvas. The chart follows the present until you move it yourself.
 - **Clicking a spike:** opens that group in Cells, at that moment, with the cell ringed.
-- **Several at once:** **New window** opens the groups shown now in a window of their own. Open as many as you like. Each keeps its groups and its own zoom, and all follow the same run.
+- **Windows of their own:** **New window** opens what is selected, or everything if nothing is. Right-click a row to open just that one. A window shows only what was picked for it, and a new probe never appears there by itself. Right-click in it to add a group or a probe, or to take one out. Each has its own zoom, and all follow the same run.
 
 ### Voltages
 
 A probe on the canvas adds a voltage line under the spike chart, with one line for each part of the cell. The soma is the thickest.
 
 - **Without a probe:** ring a cell in Cells and choose **Add a probe here**. Adding a probe does not start the run over, because it only listens. Its line begins at that moment.
+- **Names:** double-click the name of a probe in a chart, or use Name in the settings, to call it anything you like. The name is part of the drawing and not of the network, so the recording goes on. Python still uses the name in the column file.
 - **Spikes in the line:** the engine records the voltage just after a spike, which is the reset value. A short upright mark is drawn at each spike so you can see it.
-- **Recorders:** a recorder on the canvas picks which groups the chart shows when nothing is selected.
+- **Recorders:** a recorder on the canvas picks which groups the chart at the bottom shows.
 
 ## Single cells
 
@@ -381,7 +383,8 @@ workbench/
 ### 4. Spikes and voltages
 
 - 4.1 The chart SHALL show every spike of the groups it covers.
-- 4.2 WHEN a group is selected, the chart SHALL show only that group.
+- 4.2 The chart at the bottom SHALL show every group and every probe, whatever is selected. A chart in a window of its own SHALL show only what was picked for it, also WHEN a probe is added.
+- 4.2a WHEN a probe is given another name, its recording SHALL go on.
 - 4.3 WHEN a probe is added during a run, the run SHALL go on unchanged.
 - 4.4 A probe SHALL show the voltage of every part of its cell.
 

@@ -15,11 +15,11 @@ from PySide6.QtWidgets import (QDialog, QDialogButtonBox, QFileDialog, QFormLayo
 from . import checkpoints, symbols
 from . import view as V
 from .canvas import PART_DATA, Canvas
+from .charts import Charts
 from .document import Document, Refused
 from .cells import CellsPanel
 from .inspector import Inspector, style
 from .runbar import RunBar
-from .spikes import SpikeChart, SpikeWindow
 from .theme import DARK, LIGHT
 
 FILES = "Columns (*.col.json);;All files (*)"
@@ -130,16 +130,18 @@ class Window(QMainWindow):
         self.problem_title.clicked.connect(lambda: self.show_panel("problems", True))
         self.spike_title = QToolButton(objectName="tab", checkable=True, text="Spikes")
         self.spike_title.clicked.connect(lambda: self.show_panel("spikes", True))
-        self.chart = SpikeChart(LIGHT)
+        self.runbar = RunBar(self)
+        self.charts = Charts(self, LIGHT)
+        self.chart = self.charts.main
         self.follow = QToolButton(objectName="tab", text="Follow the present")
         self.follow.clicked.connect(lambda: self.chart.follow())
         self.rates = QToolButton(objectName="tab", text="Show rates", checkable=True,
                                  toolTip="Spikes per second for each group, instead of dots")
-        self.rates.clicked.connect(self._show_rates)
+        self.rates.clicked.connect(self.chart.show_rates)
         self.chart.moved.connect(self._show_tabs)
-        self.apart = QToolButton(objectName="tab", text="New window", toolTip="Open the groups shown here in a window "
-                                 "of their own. Open as many as you like, to see several at once")
-        self.apart.clicked.connect(self.open_spikes)
+        self.apart = QToolButton(objectName="tab", text="New window", toolTip="Open what is selected in a window of its "
+                                 "own, or everything if nothing is. Right-click there to add more or take some out")
+        self.apart.clicked.connect(lambda: self.charts.open())
         self.cells = CellsPanel(LIGHT)
         self.cells.closed.connect(self._close_cells)
         self.cells.asked.connect(self._ask_partners)
@@ -149,8 +151,6 @@ class Window(QMainWindow):
         self.setting_title.clicked.connect(lambda: self.show_panel("settings", True))
         self.cell_title = QToolButton(objectName="tab", text="Cells", checkable=True)
         self.cell_title.clicked.connect(lambda: self.show_panel("cells", True))
-        self.runbar = RunBar(self)
-        self._listen(self.chart)
         for button in (self.problem_title, self.spike_title, self.follow, self.rates, self.apart, self.setting_title,
                        self.cell_title):
             button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
@@ -441,62 +441,7 @@ class Window(QMainWindow):
         """A run began. Bring the chart up, unless the user put that whole place away."""
         if self.panel_shown("problems"):
             self.show_panel("spikes", True)
-        self.show_chart()
-
-    def _show_rates(self, on):
-        self.chart.rates = on
-        self.chart.update()
-
-    def _listen(self, chart):
-        chart.looked.connect(self.runbar.look_at)
-        chart.picked.connect(self._pick_spike)
-
-    def show_chart(self):
-        """The groups that are selected, or all of them, or those a recorder points at."""
-        page = self.page
-        names = [page.prefix + k for k in page.canvas.selection if k in page.document.view.parts] if page else []
-        self._fill(self.chart, page, names)
-        if self.panel_shown("spikes"):
-            self.chart.update()
-        for window in (page.home or page).windows if page else ():
-            self._fill(window.chart, page.home or page, window.names)
-            window.chart.update()
-
-    def _fill(self, chart, page, names):
-        home = page and (page.home or page)
-        live = home.live if home else None
-        chart.live = live if live and live.places else None
-        if not chart.live:
-            return
-        under, order = live.places.under, live.places.order
-        watched = [name for item in V.items(home.document.chip, "devices") if item.get("kind") == "recorder"
-                   for name in (item.get("on") if isinstance(item.get("on"), list) else [item.get("on")])]
-        probes = [name for name in names if name in live.probed]
-        chosen = {path for name in names for path in under(name)}
-        some = chosen or not probes and {path for name in watched if isinstance(name, str) for path in under(name)}
-        chart.shown = [p for p in order if p in some] if some else [] if probes else order
-        chart.probes = [name for name, (group, cell) in live.probed.items() if not names or name in probes or any(
-            g == group and low <= cell < high for p in chosen for g, low, high in live.places.parts[p])]
-        chart.tints = {page.prefix + key: color for key, color in page.canvas.tints.items()}
-        chart.window_ms = live.get("rates")
-
-    def open_spikes(self, _=None):
-        """What the chart shows now, in a window of its own that keeps it."""
-        page = self.page
-        if not page:
-            return None
-        home = page.home or page
-        names = sorted(page.prefix + k for k in page.canvas.selection if k in page.document.view.parts)
-        window = SpikeWindow(self, home, names, self.theme)
-        window.chart.span, window.chart.rates = self.chart.span, self.chart.rates
-        window.rates.setChecked(self.chart.rates)
-        self._listen(window.chart)
-        home.windows.append(window)
-        window.destroyed.connect(lambda: window in home.windows and home.windows.remove(window))
-        window.move(self.pos() + QPoint(60, 60) + QPoint(36, 36) * (len(home.windows) % 8))
-        self._fill(window.chart, home, names)
-        window.show()
-        return window
+        self.charts.refresh()
 
     # -- single cells ----------------------------------------------------------------------------
 
@@ -584,7 +529,7 @@ class Window(QMainWindow):
     def _add_probe(self, group, cell):
         home = self.runbar.home
         name = home.document.add_probe(group, cell)
-        self.say(f"{name} records cell {cell} of {group} from now on. Its voltage is under the spike chart.")
+        self.say(f"{name} records cell {cell} of {group} from now on. Its voltage is in the chart at the bottom.")
 
     def _set_cell(self, group, cell, name, value):
         live = self.runbar.live
@@ -593,7 +538,7 @@ class Window(QMainWindow):
             self.runbar.timer.start()
             self.say(f"Only cell {cell} of {group} changed, and only in this run. The drawing is as it was.")
 
-    def _pick_spike(self, group, cell, moment):
+    def pick_spike(self, group, cell, moment):
         """A spike was clicked, so show that cell at that moment."""
         self.runbar.look_at(moment)
         self._look_at_cells()
@@ -678,7 +623,7 @@ class Window(QMainWindow):
         QPushButton:hover {{ border-color: {t.accent}; }}
         """)
         self.moon.setIcon(_half_circle(theme))
-        for thing in (self.chart, self.cells, *(w.chart for p in self.pages() for w in p.windows)):
+        for thing in (self.cells, *self.charts.all()):
             thing.theme = theme
             thing.update()
         self.parts.fill(theme)
@@ -795,7 +740,7 @@ class Window(QMainWindow):
         canvas.only = self.only.isChecked()
         canvas.color_by(self.settings.value("colors") or "effect")
         canvas.chosen.connect(self.inspector.refresh)
-        canvas.chosen.connect(self.show_chart)
+        canvas.chosen.connect(self.charts.refresh)
         canvas.asked_run.connect(self.runbar.ask)
         canvas.said.connect(self.say)
         canvas.opened.connect(self.open_box)
@@ -897,7 +842,7 @@ class Window(QMainWindow):
         self.chart.follow()
         self.runbar._seen = None
         self.runbar.timer.start()
-        self.show_chart()
+        self.charts.refresh()
         self._check()
         self._show_saved()
 
@@ -911,6 +856,8 @@ class Window(QMainWindow):
             self.inspector.refresh()
             self.checker.start()
             self._show_saved()
+        if before and before["labels"] is not page.document.state["labels"]:
+            self.charts.refresh()
 
     def save_all(self):
         for page in self.pages():

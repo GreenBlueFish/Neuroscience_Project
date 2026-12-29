@@ -282,7 +282,7 @@ def build(state, folder=".", library=None):
     view.parts = {key: view.parts[key] for key in cells if key in view.parts}
 
     _add_chips(view, chip, positions, folder, library)
-    _add_sides(view, chip, positions)
+    _add_sides(view, chip, positions, state["labels"])
     _add_lines(view, chip, layers)
     return view
 
@@ -317,7 +317,7 @@ def _add_chips(view, chip, positions, folder, library):
 HOME = {"top_down": "L1", "lateral": "L23", "sensory": "L4", "l23": "L23", "l5": "L5", "l6": "L6"}
 
 
-def _add_sides(view, chip, positions):
+def _add_sides(view, chip, positions, labels):
     """Devices on the left, input pins left of them, and output pins on the right."""
     cells = [p for p in view.parts.values() if p.group == "cell"]
     right = max([p.x for p in cells], default=0) + 230
@@ -337,7 +337,7 @@ def _add_sides(view, chip, positions):
         ref = reach.get(d["id"]) or (on[0] if isinstance(on, list) and on else on)
         side = "watch" if d.get("kind") in ("recorder", "probe") else "drive"
         wanted.setdefault((side, height_of(ref)), []).append(
-            dict(key=d["id"], id=d["id"], group="device", kind=str(d.get("kind")), label=d["id"]))
+            dict(key=d["id"], id=d["id"], group="device", kind=str(d.get("kind")), label=labels.get(d["id"], d["id"])))
     for p in items(chip, "pins"):
         lands, way = p.get("lands"), p.get("dir", "in")
         ref = p.get("from") if way == "out" else lands[0].get("on") \

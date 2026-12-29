@@ -10,9 +10,9 @@ from datetime import datetime
 from pathlib import Path
 
 from colfile import save, save_canvas
+from colfile.io import DRAWING
 from colfile.io import _write
 
-from .document import DRAWING
 
 
 @dataclass

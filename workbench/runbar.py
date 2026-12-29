@@ -437,7 +437,7 @@ class RunBar(QToolBar):
         if (new or self._seen is None) and not (quiet and busy):
             self.show()
         elif live.flat is not self._drawn:      # not drawing, but the charts must not keep what is gone
-            self.window_.show_chart()
+            self.window_.charts.refresh()
         self._drawn = live.flat
         if new or busy or self._seen is None:
             self.refresh()
@@ -480,7 +480,7 @@ class RunBar(QToolBar):
                     else:
                         canvas.glow[name] = lit
         canvas.viewport().update()
-        self.window_.show_chart()
+        self.window_.charts.refresh()
 
     def refresh(self):
         """The words and buttons on the bar."""

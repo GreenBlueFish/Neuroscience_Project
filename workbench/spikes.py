@@ -1,18 +1,19 @@
 """The spike chart: a dot for every spike or a line for the rate of each group, and probe voltages.
 
-It has a marker for looking back in time. More charts can be open in windows of their own.
+It has a marker for looking back in time. What each chart shows is decided in charts.py.
 """
 
 import math
 
 import numpy as np
-from PySide6.QtCore import QPointF, QRectF, Qt, Signal
-from PySide6.QtGui import QFont, QImage, QPainter, QPen, QPolygonF
-from PySide6.QtWidgets import QHBoxLayout, QLabel, QToolButton, QVBoxLayout, QWidget
+from PySide6.QtCore import QPoint, QPointF, QRectF, Qt, Signal
+from PySide6.QtGui import QFont, QImage, QKeySequence, QPainter, QPen, QPolygonF, QShortcut
+from PySide6.QtWidgets import QLineEdit, QScrollBar, QWidget
 
 from .symbols import color_of
 
-LEFT, RIGHT, FOOT = 118, 58, 20         # room for the names, the largest rates, and the time
+LEFT, RIGHT, FOOT = 118, 68, 20         # room for the names, the largest rates, and the time
+GROUP, PROBE = 11, 44                   # the smallest height of a row. When they do not fit, the chart scrolls
 
 
 def ticks(start, end, most):
@@ -40,22 +41,29 @@ class SpikeChart(QWidget):
     moved = Signal()                    # it follows the present, or stopped doing so
     looked = Signal(float)              # the marker was put at this moment
     picked = Signal(str, int, float)    # a spike was clicked: its group, cell and moment
+    named = Signal(str, str)            # a probe was given a name
+    asked = Signal(str, QPoint)         # a right click on this row, or on "", at this place on the screen
 
     def __init__(self, theme):
         super().__init__()
         self.theme = theme
         self.live = None                # the run it shows
-        self.shown = []                 # the paths of the groups, from top to bottom
-        self.tints = {}
+        self.rows = []                  # the groups and probes it shows. Groups come first, as dots
+        self.marked = set()             # the rows that are selected on the canvas
+        self.tints, self.labels = {}, {}        # the colours of groups and the names of probes, if they have one
+        self.empty = "Press Run, and every spike becomes a dot here"
         self.span = 200.0               # ms from left to right
         self.end = None                 # the time at the right edge, or None to follow the present
         self.rates, self.window_ms = False, 10
         self.held = None
-        self.probes = []                # the probes whose voltages it shows, under the groups
+        self.scroll = QScrollBar(Qt.Orientation.Vertical, self)
+        self.scroll.valueChanged.connect(lambda: self.update())
+        self.scroll.hide()
         self.setMinimumHeight(0)
         self.setMouseTracking(True)
         self.setToolTip("Turn the wheel to zoom in time, and drag to move. Click a spike to see its cell. "
-                        "Drag along the times at the bottom to look back in time")
+                        "Drag along the times at the bottom to look back in time. Double-click the name of a "
+                        "probe to change it")
 
     def range(self):
         """The times at the two edges."""
@@ -68,8 +76,18 @@ class SpikeChart(QWidget):
         self.moved.emit()
         self.update()
 
+    def show_rates(self, on):
+        self.rates = on
+        self.update()
+
+    def label(self, name):
+        return self.labels.get(name, name)
+
     def wheelEvent(self, event):
         turn = event.angleDelta().y() or event.pixelDelta().y()
+        if event.position().x() < LEFT and self.scroll.maximum():       # over the names it scrolls
+            self.scroll.setValue(self.scroll.value() - turn // 2)
+            return event.accept()
         start, end = self.range()
         wide = max(self.width() - LEFT - RIGHT, 1)
         at = min(max((event.position().x() - LEFT) / wide, 0), 1)
@@ -125,9 +143,10 @@ class SpikeChart(QWidget):
 
     def spike_at(self, spot):
         """(group, cell, moment) of the spike nearest to a point, or None."""
-        for path, top, high in self.bands() if self.live and not self.rates else ():
+        path, top, high = self.row_at(spot)
+        if path and path not in self.live.probed and spot.x() >= LEFT and not self.rates:
             [(group, low, up)] = self.live.places.parts[path]
-            if top <= spot.y() < top + high and up > low:
+            if up > low:
                 near = 6 / max(self.width() - LEFT - RIGHT, 1) * self.span
                 at = self._time(spot.x())
                 times, cells = self.live.history.get(group, at - near, at + near, low, up)
@@ -139,17 +158,64 @@ class SpikeChart(QWidget):
         return None
 
     def mouseDoubleClickEvent(self, event):
-        self.follow()
+        name, *_ = self.row_at(event.position())
+        if name and name in self.live.probed and event.position().x() < LEFT:
+            self.edit_name(name)
+        else:
+            self.follow()
+
+    def contextMenuEvent(self, event):
+        self.asked.emit(self.row_at(QPointF(event.pos()))[0], event.globalPos())
+
+    def edit_name(self, name):
+        """A box to type in, on top of the name of a probe. Enter keeps the new name, and Escape the old one."""
+        top, high = next((top, high) for row, top, high in self.bands() if row == name)
+        box = QLineEdit(self.label(name), self)
+        box.setGeometry(4, round(top + high / 2 - 13), LEFT + 60, 26)
+
+        def done(keep):
+            box.blockSignals(True)                  # hiding it takes the focus away, which ends it once more
+            box.hide(), box.deleteLater()
+            if keep:
+                self.named.emit(name, box.text())
+        box.editingFinished.connect(lambda: done(True))
+        QShortcut(QKeySequence("Escape"), box, lambda: done(False), context=Qt.ShortcutContext.WidgetShortcut)
+        box.selectAll(), box.show(), box.setFocus()
 
     def bands(self):
-        """(path, top, height) for each group."""
-        high = self._parting() / max(len(self.shown), 1)
-        return [(path, i * high, high) for i, path in enumerate(self.shown)]
+        """(name, top, height) for each row: the groups, and the probes below them.
 
-    def _parting(self):
-        """Where the voltages begin."""
-        high = max(self.height() - FOOT, 1)
-        return high - (min(64 * len(self.probes), high * (0.5 if self.shown else 1)) if self.probes else 0)
+        A row whose group or probe is not in the network now is left out until it is back.
+        """
+        if not self.live:
+            return []
+        groups = [row for row in self.rows if row in self.live.places.parts]
+        probes = [row for row in self.rows if row in self.live.probed]
+        room = max(self.height() - FOOT, 1)
+        low = (min(64 * len(probes), room / 2) if groups else room) if probes else 0        # what the probes get
+        out, top = [], -self.scroll.value()
+        for names, part, least in (groups, room - low, GROUP), (probes, low, PROBE):
+            for name in names:
+                high = max(part / len(names), least)
+                out.append((name, top, high))
+                top += high
+        return out
+
+    def fit(self):
+        """Show the scroll bar only when the rows need more room than there is."""
+        rows, room = self.bands(), max(self.height() - FOOT, 1)
+        over = round(sum(high for *_, high in rows) - room)
+        self.scroll.setRange(0, max(over, 0))
+        self.scroll.setPageStep(room)
+        self.scroll.setGeometry(self.width() - 11, 0, 11, room)
+        self.scroll.setVisible(over > 0)
+
+    def resizeEvent(self, event):
+        self.fit()
+
+    def row_at(self, spot):
+        """(name, top, height) of the row at a point. The name is "" away from one."""
+        return next((row for row in self.bands() if spot.y() < self.height() - FOOT and row[1] <= spot.y() < row[1] + row[2]), ("", 0, 0))
 
     def paintEvent(self, event):
         painter, t = QPainter(self), self.theme
@@ -158,35 +224,43 @@ class SpikeChart(QWidget):
         font = QFont(self.font())
         font.setPixelSize(12)
         painter.setFont(font)
-        if not self.live or not (self.shown or self.probes):
+        rows = self.bands()
+        if not rows:
             painter.setPen(t.color("faded"))
-            painter.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, "Press Run, and every spike becomes a dot here")
+            painter.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, self.empty)
             return
         start, end = self.range()
         wide = self.width() - LEFT - RIGHT
         if wide < 10 or self.height() < FOOT + 10:
             return
-        for i, (path, top, high) in enumerate(self.bands()):
-            if i % 2:
-                painter.fillRect(QRectF(0, top, self.width(), high), t.color("band"))
         foot = self.height() - FOOT
+        rows = [(i, *row) for i, row in enumerate(rows) if row[1] < foot and row[1] + row[2] > 0]     # those in sight
+        painter.setClipRect(QRectF(0, 0, self.width(), foot))
+        for i, name, top, high in rows:
+            if i % 2 and name not in self.live.probed:
+                painter.fillRect(QRectF(0, top, self.width(), high), t.color("band"))
+        painter.setClipping(False)
         for time in ticks(start, end, max(wide // 90, 2)):
             x = LEFT + (time - start) / self.span * wide
             painter.setPen(QPen(t.color("rule"), 1))
             painter.drawLine(QPointF(x, 0), QPointF(x, foot))
             painter.setPen(t.color("faded"))
             painter.drawText(QRectF(x - 60, foot + 2, 120, 16), Qt.AlignmentFlag.AlignHCenter, f"{time:,g} ms")
-        for path, top, high in self.bands():
-            [(group, low, up)] = self.live.places.parts[path]
-            color = color_of(self.live.places.kind[path], t, self.tints.get(path))
+        painter.setClipRect(QRectF(0, 0, self.width(), foot))
+        for _, name, top, high in rows:
             font.setPixelSize(int(max(7, min(12, high - 1))))
             painter.setFont(font)
-            painter.setPen(t.color("ink"))
-            name = painter.fontMetrics().elidedText(path, Qt.TextElideMode.ElideLeft, LEFT - 18)
-            painter.drawText(QRectF(8, top, LEFT - 16, high), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight, name)
+            painter.setPen(t.color("accent" if name in self.marked else "ink"))
+            words = painter.fontMetrics().elidedText(self.label(name), Qt.TextElideMode.ElideLeft, LEFT - 18)
+            painter.drawText(QRectF(8, top, LEFT - 16, high), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight, words)
+            if name in self.live.probed:
+                self._voltage(painter, name, top, high, start, end)
+                continue
+            [(group, low, up)] = self.live.places.parts[name]
+            color = color_of(self.live.places.kind[name], t, self.tints.get(name))
             if up > low:
                 (self._rate if self.rates else self._dots)(painter, group, low, up, top, high, start, end, color)
-        self._voltages(painter, start, end, wide)
+        painter.setClipping(False)
         moment = self.live.moment
         if moment is not None and LEFT <= self._x(moment) <= LEFT + wide:
             x = self._x(moment)
@@ -203,49 +277,40 @@ class SpikeChart(QWidget):
                 painter.setBrush(t.color("accent"))
                 painter.drawPolygon(QPolygonF([QPointF(now, foot), QPointF(now - 5, foot - 9), QPointF(now + 5, foot - 9)]))
 
-    def _voltages(self, painter, start, end, wide):
+    def _voltage(self, painter, name, top, high, start, end):
         """One line for each part of a probed cell, the soma thickest, with a mark at each spike."""
-        first, t = self._parting(), self.theme
-        high = (self.height() - FOOT - first) / max(len(self.probes), 1)
-        font = QFont(self.font())
-        font.setPixelSize(int(max(8, min(12, high / 2 - 2))))
-        painter.setFont(font)
-        for i, name in enumerate(self.probes):
-            top, group, cell = first + i * high, *self.live.probed[name]
-            painter.setPen(QPen(t.color("rule"), 1))
-            painter.drawLine(QPointF(0, top), QPointF(self.width(), top))
-            painter.setPen(t.color("ink"))
-            painter.drawText(QRectF(8, top, LEFT - 16, high), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight
-                             | Qt.TextFlag.TextWordWrap, name)
-            began, rows = self.live.runner.traces.get(name, (0, np.empty((0, 1))))
-            h = self.live.flat["run"]["step"]
-            a, b = max(0, math.floor((start - began) / h) - 1), min(len(rows), math.ceil((end - began) / h) + 1)
-            if b <= a:
-                continue
-            some, times = rows[a:b], began + np.arange(a + 1, b + 1) * h
-            jump = max(1, len(some) // (2 * max(wide, 1)))              # no more points than can be seen
-            some, times = some[::jump], times[::jump]
-            low, up = float(some.min()), float(some.max())
-            up = max(up, low + 1)
-            painter.setPen(t.color("faded"))
-            painter.drawText(QRectF(LEFT + wide + 4, top + 2, RIGHT - 6, 16), Qt.AlignmentFlag.AlignLeft, f"{up:.0f} mV")
-            painter.drawText(QRectF(LEFT + wide + 4, top + high - 17, RIGHT - 6, 16), Qt.AlignmentFlag.AlignLeft, f"{low:.0f} mV")
-            xs = LEFT + (times - start) / self.span * wide
-            room = high - 16                                            # with space above for the spikes
-            painter.save()
-            painter.setClipRect(QRectF(LEFT, top, wide, high))
-            color = color_of(self.live.kind_of(group), t)
-            for part in reversed(range(some.shape[1])):
-                shade = color.__class__(color)
-                shade.setAlpha(255 if part == 0 else 110)
-                ys = top + high - 4 - (some[:, part] - low) / (up - low) * room
-                painter.setPen(QPen(shade, 1.8 if part == 0 else 1))
-                painter.drawPolyline(QPolygonF([QPointF(x, y) for x, y in zip(xs.tolist(), ys.tolist())]))
-            painter.setPen(QPen(color, 1.8))
-            for time in self.live.history.get(group, max(start, began), end, cell, cell + 1)[0].tolist():
-                x = LEFT + (time - start) / self.span * wide
-                painter.drawLine(QPointF(x, top + 2), QPointF(x, top + high - 4 - 0.55 * room))
-            painter.restore()
+        t, wide, (group, cell) = self.theme, self.width() - LEFT - RIGHT, self.live.probed[name]
+        painter.setPen(QPen(t.color("rule"), 1))
+        painter.drawLine(QPointF(0, top), QPointF(self.width(), top))
+        began, rows = self.live.runner.traces.get(name, (0, np.empty((0, 1))))
+        h = self.live.flat["run"]["step"]
+        a, b = max(0, math.floor((start - began) / h) - 1), min(len(rows), math.ceil((end - began) / h) + 1)
+        if b <= a:
+            return
+        some, times = rows[a:b], began + np.arange(a + 1, b + 1) * h
+        jump = max(1, len(some) // (2 * max(wide, 1)))              # no more points than can be seen
+        some, times = some[::jump], times[::jump]
+        low, up = float(some.min()), float(some.max())
+        up = max(up, low + 1)
+        painter.setPen(t.color("faded"))
+        painter.drawText(QRectF(LEFT + wide + 4, top + 2, RIGHT - 16, 16), Qt.AlignmentFlag.AlignLeft, f"{up:.0f} mV")
+        painter.drawText(QRectF(LEFT + wide + 4, top + high - 17, RIGHT - 16, 16), Qt.AlignmentFlag.AlignLeft, f"{low:.0f} mV")
+        xs = LEFT + (times - start) / self.span * wide
+        room = high - 16                                            # with space above for the spikes
+        painter.save()
+        painter.setClipRect(QRectF(LEFT, top, wide, high), Qt.ClipOperation.IntersectClip)
+        color = color_of(self.live.kind_of(group), t)
+        for part in reversed(range(some.shape[1])):
+            shade = color.__class__(color)
+            shade.setAlpha(255 if part == 0 else 110)
+            ys = top + high - 4 - (some[:, part] - low) / (up - low) * room
+            painter.setPen(QPen(shade, 1.8 if part == 0 else 1))
+            painter.drawPolyline(QPolygonF([QPointF(x, y) for x, y in zip(xs.tolist(), ys.tolist())]))
+        painter.setPen(QPen(color, 1.8))
+        for time in self.live.history.get(group, max(start, began), end, cell, cell + 1)[0].tolist():
+            x = LEFT + (time - start) / self.span * wide
+            painter.drawLine(QPointF(x, top + 2), QPointF(x, top + high - 4 - 0.55 * room))
+        painter.restore()
 
     def _dots(self, painter, group, low, up, top, high, start, end, color):
         times, cells = self.live.history.get(group, start, end, low, up)
@@ -267,12 +332,12 @@ class SpikeChart(QWidget):
         most = rates.max(initial=0)
         wide = self.width() - LEFT - RIGHT
         painter.setPen(self.theme.color("faded"))
-        painter.drawText(QRectF(LEFT + wide + 4, top, RIGHT - 6, high), Qt.AlignmentFlag.AlignVCenter, f"{most:,.3g} Hz")
+        painter.drawText(QRectF(LEFT + wide + 4, top, RIGHT - 16, high), Qt.AlignmentFlag.AlignVCenter, f"{most:,.3g} Hz")
         if len(starts):
             middle = LEFT + (starts + self.window_ms / 2 - start) / self.span * wide
             tall = top + high - 2 - rates / (most or 1) * (high - 5)
             painter.save()
-            painter.setClipRect(QRectF(LEFT, top, wide, high))
+            painter.setClipRect(QRectF(LEFT, top, wide, high), Qt.ClipOperation.IntersectClip)
             painter.setPen(QPen(color, 1.8))
             painter.drawPolyline(QPolygonF([QPointF(x, y) for x, y in zip(middle.tolist(), tall.tolist())]))
             painter.restore()
@@ -289,36 +354,3 @@ class SpikeChart(QWidget):
         slot = np.clip(np.ceil(times / width - 1e-9).astype(np.int64) - 1 - first, 0, last - first - 1)
         counts = np.bincount(slot, minlength=last - first)
         return (first + np.arange(last - first)) * width, counts / (width / 1000 * (up - low))
-
-
-class SpikeWindow(QWidget):
-    """A chart in a window of its own, for groups that stay the same whatever is selected."""
-
-    def __init__(self, parent, page, names, theme):
-        super().__init__(parent, Qt.WindowType.Window)
-        self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
-        self.page, self.names = page, names                 # no names is every group
-        self.chart = SpikeChart(theme)
-        words = ", ".join(names) or "every group"
-        self.setWindowTitle(f"Spikes of {words}, in {page.document.name}")
-        title = QLabel(words, objectName="title")
-        self.follow = QToolButton(text="Follow the present", objectName="tab")
-        self.follow.clicked.connect(lambda: self.chart.follow())
-        self.rates = QToolButton(text="Show rates", objectName="tab", checkable=True)
-        self.rates.clicked.connect(self._rates)
-        self.chart.moved.connect(lambda: self.follow.setVisible(self.chart.end is not None))
-        self.follow.hide()
-        row = QHBoxLayout()
-        row.setContentsMargins(12, 6, 8, 4)
-        row.addWidget(title, 1), row.addWidget(self.follow), row.addWidget(self.rates)
-        head = QWidget(objectName="below")
-        head.setLayout(row)
-        box = QVBoxLayout(self)
-        box.setContentsMargins(0, 0, 0, 0)
-        box.setSpacing(0)
-        box.addWidget(head), box.addWidget(self.chart, 1)
-        self.resize(760, 320)
-
-    def _rates(self, on):
-        self.chart.rates = on
-        self.chart.update()

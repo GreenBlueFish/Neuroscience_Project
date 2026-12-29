@@ -13,9 +13,11 @@ from colengine import Engine
 from colfile import flatten, read
 from PySide6.QtCore import QPoint, QPointF, Qt
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QLineEdit
 from workbench import checkpoints
 from workbench.cells import layout, together
+from workbench.document import Document
+from workbench.export import voltages
 from workbench.runbar import ExportSettings
 from workbench.spikes import FOOT
 
@@ -208,7 +210,7 @@ def test_4_a_probe_during_a_run(running):
     rest(w)
     bar.step(30), rest(w)
     live = w.page.live
-    assert live.run == run and live.probed == {"probe": (name, 4)} and w.chart.probes == ["probe"]
+    assert live.run == run and live.probed == {"probe": (name, 4)} and w.chart.rows[-1] == "probe"
     began, rows = live.runner.traces["probe"]
     assert began == 20 and rows.shape == (300, 3)
     assert np.array_equal(rows[-1], live.runner.net[name].parts_v[4])
@@ -232,14 +234,53 @@ def test_a_probe_that_is_taken_away_while_paused(running, quiet):
     bar.step(10), rest(w)
     w.document.add_probe("L4.exc", 1), rest(w)
     bar.step(5), rest(w)
-    other = w.open_spikes()
-    assert w.chart.probes == other.chart.probes == ["probe"]
+    other = w.charts.open()
+    assert "probe" in w.chart.rows and "probe" in [name for name, *_ in other.chart.bands()]
     bar.set("no_drawing", quiet)
     w.document.undo()
     w.page.live.runner.wait()
     bar.tick()
-    assert w.chart.probes == other.chart.probes == [] and not w.page.live.probed
+    assert not w.page.live.probed and "probe" not in w.chart.rows + [name for name, *_ in other.chart.bands()]
     w.chart.grab(), other.chart.grab()
+
+
+def type_name(chart, name, text, key=Qt.Key.Key_Return):
+    """Double-click the name of a probe in a chart, and type another."""
+    top, high = next((top, high) for row, top, high in chart.bands() if row == name)
+    spot = QPoint(40, round(top + high / 2))
+    QTest.mouseClick(chart, LEFT, NONE, spot), QTest.mouseDClick(chart, LEFT, NONE, spot)
+    [box] = [b for b in chart.findChildren(QLineEdit) if not b.isHidden()]
+    QTest.keyClicks(box, text), QTest.keyClick(box, key)
+    QApplication.sendPostedEvents(None, 0), QApplication.processEvents()
+
+
+def test_a_probe_can_have_any_name(running):
+    w, bar, d = running, running.runbar, running.document
+    d.add_probe("L4.exc", 1), d.add_probe("L5.exc", 2)
+    w.show(), w.show_panel("spikes", True)
+    bar.step(20), rest(w)
+    other, run, rows = w.charts.open(["probe"]), w.page.live.run, len(w.page.live.runner.traces["probe"][1])
+    type_name(w.chart, "probe", "Relay, cell 3!")
+    assert w.chart.label("probe") == "Relay, cell 3!" == other.title.text() == d.view.parts["probe"].label
+    type_name(other.chart, "probe", "Nothing", Qt.Key.Key_Escape)
+    type_name(w.chart, "probe2", "Relay, cell 3!")
+    assert "already the name" in w.statusBar().currentMessage() and w.chart.label("probe2") == "probe2"
+    bar.step(5), rest(w)
+    live = w.page.live
+    assert live.run == run and len(live.runner.traces["probe"][1]) == rows + 50         # it went on recording
+    assert set(voltages(live, 0, 25)) == {"Relay, cell 3!", "probe2"}
+    d.save()
+    assert Document.open(d.path).view.parts["probe"].label == "Relay, cell 3!"
+    d.undo()
+    assert w.chart.label("probe") == "probe" == other.title.text()
+    d.redo()
+    w.canvas.choose("probe"), settle(w)
+    box = w.inspector.findChild(QLineEdit, "id")
+    assert box.text() == "Relay, cell 3!"
+    box.setText("Mine"), box.editingFinished.emit()
+    assert w.chart.label("probe") == "Mine" and "probe" in d.names() and not d.check()[0]
+    d.delete(["probe"])
+    assert not d.state["labels"]
 
 
 # -- cells ----------------------------------------------------------------------------------------
@@ -358,13 +399,13 @@ def test_clicking_a_spike(running):
 def test_several_spike_windows(running):
     w, bar = running, running.runbar
     w.canvas.choose("L4.exc")
-    one = w.open_spikes()
+    one = w.charts.open()
     w.canvas.choose("L5.exc")
-    two = w.open_spikes()
+    two = w.charts.open()
     w.canvas.choose(None)
-    every = w.open_spikes()
+    every = w.charts.open()
     bar.step(100), rest(w)
-    assert one.chart.shown == ["L4.exc"] and two.chart.shown == ["L5.exc"] and len(every.chart.shown) == 8
+    assert one.chart.rows == ["L4.exc"] and two.chart.rows == ["L5.exc"] and len(every.chart.rows) == 8
     one.chart.span = 30
     two.rates.click()
     assert w.chart.span == 200 and not w.chart.rates and two.chart.rates
@@ -379,6 +420,86 @@ def test_several_spike_windows(running):
     bar.step(10), rest(w)
     w.close_tab(0)
     until(w, lambda: not w.tabs.count())
+
+
+def pick(menu, *words):
+    """Choose from a menu, by the words on it."""
+    for word in words[:-1]:
+        menu = next(a.menu() for a in menu.actions() if a.text() == word)
+    next(a for a in menu.actions() if a.text() == words[-1]).trigger()
+
+
+def test_a_window_shows_only_what_was_picked_for_it(areas):
+    """New window, then look inside another box and probe a cell there: the window stays as it was."""
+    w, bar = areas, areas.runbar
+    home = w.page
+    w.canvas.choose("area1")
+    area = w.charts.open()
+    w.canvas.choose(None)
+    every = w.charts.open()
+    kept = [list(area.chart.rows), list(every.chart.rows)]
+    w.open_cells("relay_higher"), w.cells.choose("relay_higher", 3), rest(w)
+    w.cells.probe.click(), bar.step(5), rest(w)
+    assert [area.chart.rows, every.chart.rows] == kept and w.chart.rows == [*home.live.places.order, "probe"]
+    w.canvas.choose("relay_first")
+    assert w.chart.rows[-1] == "probe" and w.chart.marked == {"relay_first"}        # the bottom shows everything
+    pick(w.charts.menu(w.chart, "probe"), "Open in a new window")
+    alone = home.windows[-1]
+    assert alone.chart.rows == ["probe"]
+    pick(w.charts.menu(alone.chart, ""), "Add", "relay_higher")
+    pick(w.charts.menu(alone.chart, ""), "Add", "area2", "area2/L4.exc")
+    assert [name for name, *_ in alone.chart.bands()] == ["relay_higher", "area2/L4.exc", "probe"]
+    pick(w.charts.menu(alone.chart, "relay_higher"), "Take out of this window")
+    assert alone.chart.rows == ["probe", "area2/L4.exc"] and alone.title.text() == "probe, area2/L4.exc"
+    pick(w.charts.menu(area.chart, ""), "Add", "probe")
+    assert area.chart.rows == [*kept[0], "probe"] and w.chart.rows[-1] == "probe"
+    for name in list(alone.chart.rows):
+        w.charts.menu(alone.chart, name), pick(w.charts.menu(alone.chart, name), "Take out of this window")
+    alone.chart.grab()
+    assert not alone.chart.rows and alone.title.text() == "Nothing yet"
+
+
+def test_the_chart_scrolls_when_its_rows_do_not_fit(areas):
+    w = areas
+    w.show()
+    window = w.charts.open()
+    chart = window.chart
+    window.resize(700, 900), settle(w)
+    assert not chart.scroll.isVisible()
+    window.resize(700, 150), settle(w)
+    assert chart.scroll.isVisible() and all(high >= 11 for *_, high in chart.bands())
+    chart.scroll.setValue(chart.scroll.maximum())
+    name, top, high = chart.bands()[-1]
+    assert abs(top + high - (chart.height() - FOOT)) < 1
+    w.show_panel("spikes", True), settle(w)
+    w.document.add_probe("trn", 1), rest(w)
+    name, top, high = w.chart.bands()[-1]
+    assert name == "probe" and top + high <= w.chart.height() - FOOT + 1         # it scrolled to the new one
+    name, top, high = chart.bands()[-1]
+    assert chart.row_at(QPointF(40, top + 2))[0] == name and not chart.row_at(QPointF(40, chart.height() - 2))[0]
+    chart.grab()
+
+
+def test_a_window_whose_drawing_is_behind_another(running, folder):
+    w = running
+    w.runbar.step(20), rest(w)
+    first, other = w.page, w.charts.open(["L4.exc"])
+    w.open(folder / "two-areas.col.json")
+    assert w.page is not first
+    pick(w.charts.menu(other.chart, ""), "Add", "L5.exc")
+    assert w.page is first and other.chart.rows == ["L4.exc", "L5.exc"]
+    w.tabs.setCurrentIndex(1)
+    other.chart.looked.emit(10.0)
+    assert w.page is first and first.live.moment == 10
+
+
+def test_a_window_before_the_first_run(window, folder):
+    window.open(folder / "pd14.col.json")
+    window.document.add_probe("L4.exc", 1)
+    window.canvas.choose("probe")
+    assert window.charts.open().chart.rows == ["probe"]
+    window.canvas.choose(None)
+    assert len(window.charts.open().chart.rows) == 9
 
 
 # -- inside a box ----------------------------------------------------------------------------------------
@@ -407,7 +528,7 @@ def test_3_4_looking_inside_a_box(areas, folder):
     until(w, lambda: home.live.time > 121)
     assert w.canvas.live and set(w.canvas.glow) == set(w.document.view.parts) & {p.partition("/")[2] for p in home.live.places.order}
     w.canvas.choose("L4.exc")
-    assert w.chart.shown == ["area1/L4.exc"]
+    assert w.chart.marked == {"area1/L4.exc"} and w.chart.rows == home.live.places.order
     bar.toggle(), rest(w)
     bar.pulse(), bar.step(2), rest(w)
     assert home.document.state["run"]["events"][-1]["pulse"]["group"] == "area1/L4.exc"
@@ -509,14 +630,28 @@ def test_random_looking(areas, seed):
         if w.cells.groups:
             g = rng.choice(w.cells.groups)
             w.cells.choose(g, rng.randrange(w.cells.sizes[g]))
-    jobs = [bar.toggle, bar.toggle, lambda: bar.step(3), bar.start_over, bar.pulse, edit, bar.repeat,
+
+    def menu():
+        """Anything on the menu of any row of any chart."""
+        chart = rng.choice([w.chart, *(x.chart for x in home.windows)])
+        menu = w.charts.menu(chart, rng.choice(["", *(name for name, *_ in chart.bands())]))
+        while menu and menu.actions():
+            act = rng.choice(menu.actions())
+            menu = act.menu()
+            if not menu and act.text() != "Rename":
+                act.trigger()
+
+    def name():
+        probes = [i["id"] for i in home.document.chip.get("devices", ()) if i["kind"] == "probe"]
+        probes and w.charts.name_probe(rng.choice(probes), rng.choice(["One", "Two words", "", "probe"]))
+    jobs = [menu, menu, name, bar.toggle, bar.toggle, lambda: bar.step(3), bar.start_over, bar.pulse, edit, bar.repeat,
             lambda: bar.look_at(rng.random() * (home.live.time if home.live else 1)), lambda: bar.look_at(1e9),
             lambda: w.canvas.choose(rng.choice([None, *w.document.view.parts])),
             lambda: w.open_cells(group(), rng.random() < 0.5), ring, ring, w.cells.into.click, w.cells.out.click, w.cells.probe.click,
             lambda: w.cells.counts() and w.cells.beside(rng.choice(list(w.cells.counts()))),
             lambda: w.tabs.setCurrentIndex(rng.randrange(w.tabs.count())),
             lambda: w.open_box(rng.choice(["area1", "area2"])) if w.page is home else None,
-            w.open_spikes, lambda: home.windows and rng.choice(home.windows).close(),
+            w.charts.open, lambda: home.windows and rng.choice(home.windows).close(),
             lambda: w.cells.closed.emit(), home.document.undo, lambda: bar.set("slower", rng.choice([0, 1, 50])),
             lambda: bar.set("save", rng.random() < 0.5), lambda: w.grab(), lambda: [x.chart.grab() for x in home.windows],
             lambda: w.show_panel(rng.choice(list(w.SIZES)), rng.random() < 0.7), lambda: w.runbar.flip_calm() if rng.random() < 0.2 else None,

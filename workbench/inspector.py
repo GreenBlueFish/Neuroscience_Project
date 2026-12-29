@@ -496,8 +496,8 @@ class Inspector(QScrollArea):
         elif first.group == "device":
             kinds = {view.parts[k].kind for k in keys}
             if len(keys) == 1:
-                self._title(first.id, label_of(first.kind))
-                self._name(first.id)
+                self._title(first.label, label_of(first.kind))
+                self._probe_name(first) if first.kind == "probe" else self._name(first.id)
             if len(kinds) == 1 and first.kind in F.DEVICE.kinds:
                 self._fields(bases, F.DEVICE.kinds[first.kind], skip=("id", "kind"))
             self._color(keys)
@@ -620,6 +620,19 @@ class Inspector(QScrollArea):
                                      and (k.partition("@")[2] in {o.partition("@")[2] for o in key_of})}
             self.canvas.chosen.emit()
             self.said.emit("Renamed. Random draws are tied to names, so this one gets new random values.")
+        box.editingFinished.connect(done)
+        self._line("Name", box)
+
+    def _probe_name(self, part):
+        box = QLineEdit(part.label)
+        box.setObjectName("id")
+        box.setToolTip(f"Any words you like. In Python this probe is {part.id}")
+
+        def done():
+            try:
+                self.document.label_probe(part.id, box.text())
+            except Refused as error:
+                self.said.emit(str(error))
         box.editingFinished.connect(done)
         self._line("Name", box)
 

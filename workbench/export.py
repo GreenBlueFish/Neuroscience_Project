@@ -26,12 +26,12 @@ def gather(live, parts, start, end):
 
 
 def voltages(live, start, end):
-    """{probe: (times in ms, voltages as steps by parts)}."""
-    out, h = {}, live.flat["run"]["step"]
+    """{name of the probe: (times in ms, voltages as steps by parts)}."""
+    out, h, labels = {}, live.flat["run"]["step"], live.document.state["labels"]
     for name, (began, rows) in live.runner.traces.items():
         times = np.round(began + np.arange(1, len(rows) + 1) * h, 9)
         some = (times > start) & (times <= end)
-        out[name] = times[some], rows[some].copy()
+        out[labels.get(name, name)] = times[some], rows[some].copy()
     return out
 
 

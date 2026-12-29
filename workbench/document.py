@@ -13,12 +13,11 @@ from pathlib import Path
 
 from colfile import ChipError, blank, read, read_canvas, save, save_canvas
 from colfile import fields as F
-from colfile.io import layout_path
+from colfile.io import DRAWING, layout_path
 from colfile.network import COPY, Network
 
 from . import view as V
 
-DRAWING = ("positions", "bends", "heights", "colors", "watch", "run")       # what the layout file holds
 WHOLE = ("Go back", "Load the changed file")        # steps that bring back everything, also how it is watched
 GONE = object()         # setting a value to GONE removes it
 
@@ -149,7 +148,7 @@ class Document:
                 for item in V.items(self.chip, kind)}
 
     def free_name(self, base, taken=None):
-        taken = self.names() if taken is None else taken
+        taken = self.names() | set(self.state["labels"].values()) if taken is None else taken
         name, i = base, 2
         while name in taken:
             name, i = f"{base}{i}", i + 1
@@ -239,6 +238,18 @@ class Document:
                     y += 60
                 self.set(("positions", name), [round(x, 1), round(y, 1)])
             return name
+
+    def label_probe(self, name, text):
+        """Call a probe anything you like. It is how the probe is shown, so its recording goes on."""
+        text, labels = text.strip(), self.state["labels"]
+        if text in ("", labels.get(name, name)):
+            return
+        if name not in self.names():
+            raise Refused(f"{name} belongs to the file of its column, so change its name there.")
+        if text != name and text in self.names() | set(labels.values()):
+            raise Refused(f'"{text}" is already the name of something else.')
+        with self.step("Rename"):
+            self.set(("labels", name), GONE if text == name else text)
 
     def calm_columns(self):
         """{path of a column: is it calmed}, for every column in the drawing. "" is the drawing itself."""
@@ -617,7 +628,7 @@ class Document:
 
     def _forget(self, name):
         """Drop the drawing of something that is gone."""
-        for table in ("positions", "bends", "colors"):
+        for table in ("positions", "bends", "colors", "labels"):
             for key in list(self.state[table]):
                 if _about(key, name):
                     self.set((table, key), GONE)
@@ -637,7 +648,7 @@ class Document:
             self.settle()
             self.set(("chip", kind, i, "id"), new)
             self._rename_refs(old, new, exact=False)
-            for table in ("positions", "bends", "colors"):
+            for table in ("positions", "bends", "colors", "labels"):
                 have = self.state[table]
                 self.set((table,), {_renamed(k, old, new): v for k, v in have.items()})
 

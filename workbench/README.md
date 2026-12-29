@@ -42,9 +42,12 @@ to install that.
   dot to see lines to the cells it connects to. **Gets input from** shows the other direction. Click a
   group's name under the dots to see the lines to that group. Or click a spike to go straight to its
   cell and moment.
-- **Voltages:** click a cell and press **Add a probe here**.
-- **Several charts:** **New window**, above the spike chart, opens the groups shown there in a window
-  of their own. Open as many as you like. Each has its own zoom, and all follow the same run.
+- **Voltages:** click a cell and press **Add a probe here**. Double-click the name of the probe in the
+  chart to call it anything you like.
+- **Charts in their own windows:** the chart at the bottom always shows everything. **New window** above
+  it opens what is selected in a window of its own, or everything if nothing is. Or right-click one row
+  to open just that. A window shows only what you picked for it. Right-click in it to add a probe or a
+  group, or to take one out.
 - **Inside a column:** double-click a box during a run.
 - **More, Repeat this run:** does the last run again with every pulse and change at the same time.
 - **More, Export spikes:** writes a NumPy file or a table for programs of your own.
@@ -97,6 +100,11 @@ should move, or the other way round, choose under **More**, **Scrolling**.
 
 ## The code
 
+To read it, start with `document.py`, because everything else shows or changes what it holds. Then
+follow a run: `runner.py` makes the spikes, `Live` in `runbar.py` collects them, `charts.py` decides
+where they are shown and `spikes.py` draws them. Leave `canvas.py` and `route.py` for last. They are
+the longest and hardest, and nothing else depends on how they work inside.
+
 | File | What it does |
 | --- | --- |
 | `document.py` | The open file: every edit, undo, names, layers and saving. No window code |
@@ -107,7 +115,8 @@ should move, or the other way round, choose under **More**, **Scrolling**.
 | `runner.py` | Runs the engine on a thread of its own, so the window never waits. No window code |
 | `activity.py` | From spikes to brightness, and the settings for watching. No window code |
 | `repeat.py`, `export.py` | The list of what was done in a run, and spikes to a file. No window code |
-| `runbar.py`, `spikes.py`, `cells.py` | The run bar with its settings, the spike charts, and single cells |
+| `runbar.py`, `cells.py` | The run bar with its settings, and single cells |
+| `charts.py`, `spikes.py` | Which charts there are and what each shows, and how one is drawn |
 | `canvas.py` | Draws, and handles the mouse |
 | `symbols.py`, `theme.py` | One small drawing per kind of part, and the colours |
 | `inspector.py` | The settings, built from the tables in `colfile/fields.py` |

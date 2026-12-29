@@ -182,7 +182,7 @@ def test_2_5_a_pulse_from_the_canvas(running, hand):
     n = w.page.live.places.groups["L4.exc"]
     times, cells = w.page.live.history.get("L4.exc", 0, 99)
     assert len(times) == 4 * n and sorted(set(times)) == [0.2, 3.2, 6.2, 9.2]
-    assert w.chart.shown == ["L4.exc"]
+    assert w.chart.marked == {"L4.exc"} and len(w.chart.rows) == 8
     w.runbar.set("pulse_group", "L5.pv"), w.runbar.set("pulse_group", "L5.exc")
     w.runbar.set("pulse_spikes", 1), w.runbar.set("pulse_share", 50)
     w.runbar.kick.click()
@@ -259,9 +259,9 @@ def test_boxes_glow_by_layer(window, folder):
     assert any(window.canvas.lights["area1"].values()) and "relay_first" in window.canvas.glow
     window.canvas.choose("area2")
     settle(window)
-    assert len(window.chart.shown) == 8 and all(p.startswith("area2/") for p in window.chart.shown)
+    assert len(window.chart.marked) == 8 and all(p.startswith("area2/") for p in window.chart.marked)
     window.canvas.choose(None)
-    assert len(window.chart.shown) == len(window.page.live.places.order)
+    assert not window.chart.marked and window.chart.rows == window.page.live.places.order
 
 
 # -- calm ------------------------------------------------------------------------------------
@@ -399,7 +399,7 @@ def test_a_recorder_picks_what_the_chart_shows(running):
     running.document.set(("chip", "devices", i, "on"), ["L5.exc", "L4.exc"])
     running.runbar.step(1)
     rest(running)
-    assert running.chart.shown == ["L4.exc", "L5.exc"]
+    assert running.chart.rows == ["L4.exc", "L5.exc"]
 
 
 # -- everything at once ---------------------------------------------------------------------------
@@ -421,7 +421,7 @@ def test_random_running(window, folder, hand, seed):
     jobs = [bar.toggle, bar.toggle, lambda: bar.step(0), lambda: bar.step(2), bar.start_over, bar.pulse, edit, select,
             window.document.undo, bar.flip_calm, lambda: window.tabs.setCurrentIndex(rng.randrange(2)),
             lambda: bar.set("slower", rng.choice([0, 1, 50])), lambda: bar.set("save", rng.random() < 0.5),
-            lambda: window._show_rates(rng.random() < 0.5), lambda: window.chart.grab(), lambda: bar.set("fade", 3),
+            lambda: window.chart.show_rates(rng.random() < 0.5), lambda: window.chart.grab(), lambda: bar.set("fade", 3),
             lambda: window.show_panel(rng.choice(["problems", "spikes"]), rng.random() < 0.7)]
     for _ in range(150):
         rng.choice(jobs)()
