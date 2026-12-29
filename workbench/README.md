@@ -48,7 +48,7 @@ to install that.
 - **Charts in their own windows:** the chart at the bottom always shows everything. **New window** above
   it opens what is selected in a window of its own, or everything if nothing is. Or right-click one row
   to open just that. A window shows only what you picked for it. Right-click in it to add a probe or a
-  group, or to take one out.
+  group, or a whole column at once, or to take them out.
 - **Inside a column:** double-click a box during a run.
 - **More, Repeat this run:** does the last run again with every pulse and change at the same time.
 - **More, Export spikes:** writes a NumPy file or a table for programs of your own.

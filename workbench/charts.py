@@ -148,6 +148,10 @@ class Charts:
                 menu.addAction("Rename", lambda: chart.edit_name(name))
             if apart:
                 menu.addAction("Take out of this window", lambda: self.change(chart, [r for r in chart.rows if r != name]))
+                box = name.rpartition("/")[0]
+                if box:
+                    menu.addAction(f"Take out all of {box}", lambda: self.change(
+                        chart, [r for r in chart.rows if not r.startswith(box + "/")]))
             if name in self.home.live.probed and name in self.home.document.names():
                 menu.addAction("Delete this probe", lambda: self.home.document.delete([name]))
         if apart:
@@ -158,6 +162,9 @@ class Charts:
                 box = new.rpartition("/")[0]
                 if box and box not in inside:
                     inside[box] = more.addMenu(box)
+                    rest = [p for p in places.under(box) if p not in chart.rows]
+                    inside[box].addAction(f"All of {box}", lambda n=rest: self.change(chart, chart.rows + n))
+                    inside[box].addSeparator()
                 inside.get(box, more).addAction(chart.label(new), lambda n=new: self.change(chart, [*chart.rows, n]))
             more.setEnabled(not more.isEmpty())
         return menu

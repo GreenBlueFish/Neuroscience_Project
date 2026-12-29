@@ -246,7 +246,7 @@ Every spike is a dot. Time runs from left to right, and each group has its own b
 - **Many rows:** a row never gets too thin to read. When they do not fit, the chart scrolls, with its bar or with the wheel over the names.
 - **Zooming:** the wheel zooms in time, just as on the canvas. The chart follows the present until you move it yourself.
 - **Clicking a spike:** opens that group in Cells, at that moment, with the cell ringed.
-- **Windows of their own:** **New window** opens what is selected, or everything if nothing is. Right-click a row to open just that one. A window shows only what was picked for it, and a new probe never appears there by itself. Right-click in it to add a group or a probe, or to take one out. Each has its own zoom, and all follow the same run.
+- **Windows of their own:** **New window** opens what is selected, or everything if nothing is. Right-click a row to open just that one. A window shows only what was picked for it, and a new probe never appears there by itself. Right-click in it to add a group, a probe or a whole column, or to take them out. Each has its own zoom, and all follow the same run.
 
 ### Voltages
 

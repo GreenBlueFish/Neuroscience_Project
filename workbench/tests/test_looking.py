@@ -458,6 +458,20 @@ def test_a_window_shows_only_what_was_picked_for_it(areas):
     assert not alone.chart.rows and alone.title.text() == "Nothing yet"
 
 
+def test_a_whole_box_in_one_click(areas):
+    w = areas
+    chart, order = w.charts.open(["trn"]).chart, w.page.live.places.order
+    area1, area2 = ([p for p in order if p.startswith(f"area{i}/")] for i in (1, 2))
+    pick(w.charts.menu(chart, ""), "Add", "area1", "area1/L4.exc")
+    pick(w.charts.menu(chart, ""), "Add", "area1", "All of area1")
+    assert len(area1) == 8 and sorted(chart.rows) == sorted(["trn", *area1])        # nothing twice
+    assert "area1" not in [a.text() for a in next(
+        a.menu() for a in w.charts.menu(chart, "").actions() if a.text() == "Add").actions()]
+    pick(w.charts.menu(chart, ""), "Add", "area2", "All of area2")
+    pick(w.charts.menu(chart, "area1/L5.exc"), "Take out all of area1")
+    assert chart.rows == ["trn", *area2]
+
+
 def test_the_chart_scrolls_when_its_rows_do_not_fit(areas):
     w = areas
     w.show()
