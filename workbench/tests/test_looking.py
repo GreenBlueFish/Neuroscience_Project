@@ -253,7 +253,7 @@ def test_5_cells_before_the_first_run(running, hand):
     assert w.page.live.time == 0 and not w.canvas.live                      # built, but not run
     for incoming in (False, True):
         if incoming:
-            w.cells.way.click()
+            w.cells.into.click()
             rest(w)
         alone = Engine(flatten(w.document.path, w.document.chip))["L4.exc"].partners(7, incoming)
         want = {(e["population"], c) for e in alone for c in e["cells"].tolist()}
@@ -272,6 +272,32 @@ def test_5_cells_before_the_first_run(running, hand):
     dots.point = QPointF(x, y)
     assert "pA" in dots.pointed() and "ms" in dots.pointed()
     dots.grab(), w.canvas.grab()
+
+
+def test_the_connections_of_a_cell_that_only_reaches_into_a_box(areas):
+    """A relay cell has no partners in its own group, so a group that has some opens beside it."""
+    w, cells = areas, areas.cells
+    w.open_cells("relay_higher")
+    assert not cells.hint.isHidden() and cells.out.isHidden() and cells.probe.isHidden()
+    for cell in range(50):                              # one that reaches something in both directions
+        cells.choose("relay_higher", cell), rest(w)
+        if cells.everywhere:
+            break
+    assert cells.hint.isHidden() and not cells.out.isHidden() and not cells.probe.isHidden()
+    first = next(iter(cells.counts()))
+    assert first.startswith("area2/") and cells.groups == ["relay_higher", first] and len(cells.partners[first][0])
+    start, ends = cells.dots._ends(cells.dots.frames())
+    assert start and sum(len(xs) for _, _, xs, _ in ends) == cells.counts()[first]
+    assert f'href="{first}"' in cells.reach.text()
+    other = list(cells.counts())[-1]
+    cells.reach.linkActivated.emit(other)
+    assert cells.groups == ["relay_higher", other] and other in cells.partners
+    cells.into.click(), rest(w)
+    assert cells.incoming and cells.into.isChecked() and not cells.out.isChecked()
+    assert "area1/L5.exc" in cells.counts() and cells.partners
+    cells.into.click()                                  # pressing it again changes nothing
+    assert cells.incoming and cells.into.isChecked() and cells.everywhere
+    cells.dots.grab()
 
 
 def test_cells_flash_and_change(running):
@@ -469,7 +495,8 @@ def test_random_looking(areas, seed):
     jobs = [bar.toggle, bar.toggle, lambda: bar.step(3), bar.start_over, bar.pulse, edit, bar.repeat,
             lambda: bar.look_at(rng.random() * (home.live.time if home.live else 1)), lambda: bar.look_at(1e9),
             lambda: w.canvas.choose(rng.choice([None, *w.document.view.parts])),
-            lambda: w.open_cells(group(), rng.random() < 0.5), ring, ring, w.cells.way.click, w.cells.probe.click,
+            lambda: w.open_cells(group(), rng.random() < 0.5), ring, ring, w.cells.into.click, w.cells.out.click, w.cells.probe.click,
+            lambda: w.cells.counts() and w.cells.beside(rng.choice(list(w.cells.counts()))),
             lambda: w.tabs.setCurrentIndex(rng.randrange(w.tabs.count())),
             lambda: w.open_box(rng.choice(["area1", "area2"])) if w.page is home else None,
             w.open_spikes, lambda: home.windows and rng.choice(home.windows).close(),

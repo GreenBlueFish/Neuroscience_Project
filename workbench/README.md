@@ -39,7 +39,9 @@ to install that.
 - **Back in time:** drag along the times under the spike chart. Press Run to carry on from there, with
   the values the drawing has now.
 - **Single cells:** double-click a group. Shift and double-click puts a second one beside it. Click a
-  dot to see what that cell connects to, or click a spike to go straight to its cell and moment.
+  dot to see lines to the cells it connects to. **Gets input from** shows the other direction. Click a
+  group's name under the dots to see the lines to that group. Or click a spike to go straight to its
+  cell and moment.
 - **Voltages:** click a cell and press **Add a probe here**.
 - **Several charts:** **New window**, above the spike chart, opens the groups shown there in a window
   of their own. Open as many as you like. Each has its own zoom, and all follow the same run.

@@ -1,5 +1,6 @@
 """Cells: one dot for each cell of a group, and the connections of one of them."""
 
+import html
 import math
 
 import numpy as np
@@ -271,29 +272,37 @@ class CellsPanel(QWidget):
         self.groups, self.sizes = [], {}
         self.ring, self.incoming = None, False
         self.partners, self.everywhere = {}, []         # {group: rows}, and what the engine gave
+        self.asked_and_known = False                    # the engine has answered for this cell
         self.dots = Dots(self)
         self.dots.clicked.connect(self.choose)
-        self.way = QToolButton(text="Shows what it connects to", objectName="tab", checkable=True)
-        self.way.setToolTip("Switch between the cells it connects to, and the cells that connect to it")
-        self.way.clicked.connect(self._turn)
+        self.hint = QLabel("Click a cell to see its connections", objectName="note")
+        self.out = QToolButton(text="Connects to", objectName="tab", checkable=True, checked=True,
+                               toolTip="Show the cells that the ringed cell sends spikes to")
+        self.into = QToolButton(text="Gets input from", objectName="tab", checkable=True,
+                                toolTip="Show the cells that send spikes to the ringed cell")
+        self.out.clicked.connect(lambda: self.turn(False))
+        self.into.clicked.connect(lambda: self.turn(True))
         self.probe = QToolButton(text="Add a probe here", objectName="tab", toolTip="Record the voltage of the ringed cell")
         self.probe.clicked.connect(lambda: self.ring and self.asked_probe.emit(*self.ring))
         shut = QToolButton(text="\u00d7", objectName="close", toolTip="Close these groups")
         shut.clicked.connect(self.closed.emit)
         head = QHBoxLayout()
         head.setContentsMargins(8, 4, 6, 2)
-        head.addWidget(self.way), head.addWidget(self.probe), head.addStretch(1), head.addWidget(shut)
+        head.addWidget(self.hint), head.addWidget(self.out), head.addWidget(self.into), head.addWidget(self.probe), head.addStretch(1), head.addWidget(shut)
         self.note = QLabel("Cells are in the order of their numbers. Their places mean nothing.", objectName="note")
         self.note.setWordWrap(True)
         self.note.setContentsMargins(12, 0, 12, 4)
         self.title = QLabel(objectName="title")
         self.facts = QLabel(objectName="note")
         self.facts.setWordWrap(True)
+        self.reach = QLabel(objectName="note", wordWrap=True, textFormat=Qt.TextFormat.RichText,
+                            toolTip="Click a group to open it here and see the lines to its cells")
+        self.reach.linkActivated.connect(self.beside)
         self.rows = QFormLayout()
         inside = QWidget(objectName="page")
         column = QVBoxLayout(inside)
         column.setContentsMargins(12, 8, 12, 12)
-        column.addWidget(self.title), column.addWidget(self.facts), column.addLayout(self.rows), column.addStretch(1)
+        column.addWidget(self.title), column.addWidget(self.reach), column.addWidget(self.facts), column.addLayout(self.rows), column.addStretch(1)
         self.under = QScrollArea(widgetResizable=True)
         self.under.setFrameShape(QScrollArea.Shape.NoFrame)
         self.under.setWidget(inside)
@@ -344,20 +353,45 @@ class CellsPanel(QWidget):
     def choose(self, group, cell):
         """Ring a cell. The same one again, or none, takes the ring away."""
         self.ring = None if group is None or self.ring == (group, cell) else (group, cell)
-        self.partners, self.everywhere = {}, []
+        self.partners, self.everywhere, self.asked_and_known = {}, [], False
         self._show_ring()
         self.asked.emit()
         self.dots.update()
 
-    def _turn(self):
-        self.incoming = self.way.isChecked()
-        self.way.setText("Shows what connects to it" if self.incoming else "Shows what it connects to")
-        self.partners, self.everywhere = {}, []
-        self.asked.emit()
+    def turn(self, incoming):
+        """Show what sends to the ringed cell, or what it sends to."""
+        self.out.setChecked(not incoming), self.into.setChecked(incoming)
+        if incoming != self.incoming:
+            self.incoming = incoming
+            self.partners, self.everywhere, self.asked_and_known = {}, [], False
+            self._show_facts()
+            self.asked.emit()
+
+    def beside(self, group):
+        """Open a group next to the one with the ringed cell, so the lines between them can be seen."""
+        if self.ring and self.sizes.get(group):
+            self.groups = list(dict.fromkeys([self.ring[0], group]))
+            self.dots.zoom, self.dots.shift = 1.0, QPointF(0, 0)
+            self._sort()
+            self.dots.update()
+
+    def counts(self):
+        """{group: how many of its cells the ringed cell has connections with}, the most first."""
+        out = {}
+        for path, [(whole, low, high)] in self.places.parts.items() if self.everywhere else ():
+            cells = [w["cells"] for w in self.everywhere if w["population"] == whole]
+            some = np.unique(np.concatenate(cells)) if cells else np.empty(0)
+            many = int(((some >= low) & (some < high)).sum())
+            if many:
+                out[path] = many
+        return dict(sorted(out.items(), key=lambda item: -item[1]))
 
     def found(self, everywhere):
+        fresh, self.asked_and_known = not self.everywhere, True
         self.everywhere = everywhere
         self._sort()
+        if fresh and everywhere and not self.partners:      # none of the open groups has any, so open one that does
+            self.beside(next(iter(self.counts())))
         self._show_facts()
         self.dots.update()
 
@@ -390,21 +424,25 @@ class CellsPanel(QWidget):
 
     def _show_ring(self):
         self.under.setVisible(self.ring is not None)
-        self.way.setEnabled(self.ring is not None), self.probe.setEnabled(self.ring is not None)
+        self.hint.setVisible(self.ring is None)
+        for button in (self.out, self.into, self.probe):
+            button.setVisible(self.ring is not None)
         self.title.setText(f"Cell {self.ring[1]} of {self.ring[0]}" if self.ring else "")
         self._show_facts()
 
     def _show_facts(self):
         if not self.ring:
             return
-        words = []
+        words, reach = [], "It gets input from no cells." if self.incoming else "It connects to no cells."
         if self.everywhere:
-            total = sum(len(w["cells"]) for w in self.everywhere)
-            groups = {}
-            for w in self.everywhere:
-                groups[w["population"]] = groups.get(w["population"], 0) + len(np.unique(w["cells"]))
-            words.append(f"{total:,} connections {'from' if self.incoming else 'to'} {sum(groups.values()):,} cells: " +
-                         ", ".join(f"{n:,} in {g}" for g, n in groups.items()) + ".")
+            total, groups = sum(len(w["cells"]) for w in self.everywhere), self.counts()
+            color = self.theme.color("accent").name()
+            reach = f"{total:,} connections {'from' if self.incoming else 'to'} {sum(groups.values()):,} cells: " + ", ".join(
+                f'{n:,} in <a style="color: {color}" href="{html.escape(g)}">{html.escape(g)}</a>' for g, n in groups.items()) + "."
+        elif not self.asked_and_known:
+            reach = "Looking for its connections."
+        if reach != self.reach.text():
+            self.reach.setText(reach)
         live = self.live
         if live and live.places:
             [(whole, low, _)] = self.places.parts[self.ring[0]]
