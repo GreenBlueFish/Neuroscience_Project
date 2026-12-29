@@ -9,7 +9,7 @@ Stage 5 makes connections learn, and proves it on networks small enough to check
 | Stage | What it adds | Finished when |
 | --- | --- | --- |
 | **5. Learning** | Connections that learn, short-term change, and watching weights move | Four small networks learn what they must, every time |
-| 6. Training runs | Many trials at full speed without the window, on a laptop or a server, and learned weights saved to a file | A long run gives the same result with and without the window |
+| 6. Training runs | Many trials at full speed without the window, on a laptop or a server, starting from and ending with saved weights | A long run gives the same result with and without the window |
 | 7. The pattern task | One column learns to tell two patterns apart, scored on a deep layer before and after | L2/3 or L5 clearly beats what it scored before practice |
 | 8. Chips and code | Your columns as boxes, a list to pick from, and Python beside the drawing | A column can be reused, changed per copy, and edited from both sides |
 | 9. Arrays | Grids of columns wired by one rule, and learning tested across them | Many columns learn something that one cannot |
@@ -25,7 +25,7 @@ The rest is written as if you said yes to every suggestion.
 | --- | --- | --- |
 | Which learning rules come built in? | Only STDP, with a clear place to add your own in Python or C++ | One rule can be tested thoroughly. You know Oja, BCM and others, and can add them the day this works |
 | Should the two helpers below be on when you choose STDP? | Yes, with a tick box for each | Without both, a small group learned the task in only 1 of 15 trials |
-| What happens to learned weights when you change the drawing? | A change of a value keeps them. Adding or removing something starts the run over, and with it the weights | This is how every other change already works. Saving learned weights to a file comes in stage 6 |
+| What happens to learned weights when you change the drawing? | A change of a value keeps them. Adding or removing something starts the run over, and with it the weights | This is how every other change already works. You can save the learned weights first |
 
 ## What I tried first
 
@@ -54,7 +54,7 @@ Ten cells saw two patterns that share half of their inputs. In each trial a fift
 | Short-term change: connections that tire or build up within a burst | Reward, or any signal that tells cells they were right |
 | Your own learning rules, in Python | Compiling your own C++ rule inside the app. Adding a C++ file to the engine works |
 | A Patterns part that sends in the lessons | The readout and a score in the app, stage 7 |
-| Watching weights: over time, spread out, and cell by cell | Saving learned weights to a file, stage 6 |
+| Watching weights: over time, spread out, and cell by cell. Saving the latest ones and starting from them | Keeping the weights of every past moment. That would take too much memory |
 | Networks from 2 cells to about 100 | Making a whole column learn, stage 7 |
 
 Nothing stops you from switching learning on in a large network. It is only not promised to do anything useful yet.
@@ -163,13 +163,22 @@ A wire that learns already carries a small square on the canvas.
 | Pause, step, change the speed, switch Learning off | Stay |
 | Change a learning setting, or a value of another wire or group | Stay |
 | Change the weight of the learning wire itself | That wire starts again from the new weight |
-| Drag back in time | Go back too, exactly |
-| Start over, or add or remove a group or a wire | Go back to the starting weights |
-| Close the drawing | Are lost, until stage 6 can save them |
+| Drag back in time | Stay as they are now. Only spikes and voltages go back |
+| Start over, or add or remove a group or a wire | Go back to the starting weights, or to your saved ones if you choose that |
+| Close the drawing | Are lost, unless you saved them |
 
 The drawing itself always keeps the starting weights. Practice never changes your file.
 
-**Going back can take longer.** Today the app saves the network every 10 ms. Weights are much larger than voltages, so with learning on they are saved once every 1,000 ms, and the app replays from there. You can change this in Run settings.
+### Only two sets of weights
+
+The app knows the starting weights and the latest weights, and nothing in between. Saving them for every past moment would take far too much memory.
+
+- **Looking back changes nothing.** You see the spikes and voltages of that moment. The weights shown are the latest ones, and the app says so.
+- **Running on from the past** uses the latest weights. The network then does not do what it did the first time, because it has learned since. The recent traces x and y start at zero.
+- **Save weights,** beside Start over, writes the latest weights to a file next to the drawing, such as `my-column.weights.npz`. Saving again replaces it.
+- **Start over from saved weights** is a second choice on the Start over button. If groups or wires were added or removed since, the saved weights no longer fit. The app then says so and uses the starting weights.
+
+The starting weights need no memory, because the same seed always draws them again.
 
 ## Four small lessons
 
@@ -268,10 +277,11 @@ Older files open and run as before. This becomes engine 0.3.0, so **you will pub
 
 - 3.1 The user SHALL be able to change every learning setting during a run, without losing what was learned.
 - 3.2 The app SHALL show the weights of a wire over time, how they are spread out, and those of one cell.
-- 3.3 WHEN the user goes back in time, the weights SHALL be exactly those of that moment.
+- 3.3 WHEN the user goes back in time, the weights SHALL stay the latest ones, and looking back SHALL never change them. The app SHALL keep no past weights.
 - 3.4 The drawing and its file SHALL keep the starting weights.
-- 3.5 WHEN a run is repeated, every weight SHALL end the same.
+- 3.5 WHEN a run is repeated, every weight SHALL end the same. IF that run went on from a past moment while learning, THEN the app SHALL say that it cannot be repeated exactly.
 - 3.6 The app SHALL NOT limit or warn about how many connections learn.
+- 3.7 The user SHALL be able to save the latest weights, and to start over from them or from the starting weights.
 
 ### 4. The lessons
 
@@ -292,7 +302,7 @@ All of these run on Windows and Linux on GitHub.
 | Nothing else changed | Every example without learning gives the same spikes as with engine 0.2.0 |
 | Lessons | All four, from five starts, for LIF and Izhikevich. The numbers are set before the test is run and are not adjusted to make it pass |
 | Twins | None of the twins learns, with a limit for each that is set before the test is run |
-| Going back | Random jumps back and forth give the same weights as one straight run |
+| Going back | Random jumps to look back leave every weight as it was. Running on from the past starts with the latest weights |
 | Changes in a run | Each change in the table about learned weights does what its row says |
 | Pictures | The curve, the weight row and the spread are drawn to images, and I look at each one |
 
@@ -306,7 +316,7 @@ All of these run on Windows and Linux on GitHub.
 4. Short-term change. *Requirement 2*
 5. The Patterns part and the four lessons with their twins. *Requirement 4*
 6. Rules written in Python. *Requirement 1*
-7. Going back in time, repeating a run and changes during a run. *Requirement 3*
+7. Going back in time, saving weights, repeating a run and changes during a run. *Requirement 3*
 8. The settings, the Learning switch and the three ways to watch weights. *Requirement 3*
 9. All tests on both systems, then the pictures.
 
