@@ -240,6 +240,7 @@ PYBIND11_MODULE(_engine, m) {
             for (u64 k = 0; k < target.size(); ++k) target[k] = x.target(k);
             return py::make_tuple(arr(x.start), arr(target), arr(x.weight), arr(x.delay));
         })
+        .def("learn", [](Engine& e,int w,int r,double a,double b,double c,double d,double m,double s,double sb,u64 n){ e.wire(w).learn(r,a,b,c,d,m,s,sb,n); })
         .def("set_wire", &Engine::set_wire)
         .def("restore_wire", [](Engine& e, int w, Array<u64> target, Array<double> weight, Array<u32> delay) {
             Wire& x = e.wire(w);

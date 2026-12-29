@@ -35,6 +35,35 @@ struct Wire {
     struct Travelling { u64 source; long long step; u64 next; };
     std::vector<Travelling> travelling;
 
+    // -- learning
+    int rule = 0; double ap=0, am=0, tp=20, tm=20, wmax=0, soft=0, sub=0, norm=0;
+    std::vector<float> x; std::vector<long long> xt;        // trace of each synapse, and when it was right
+    std::vector<double> y; std::vector<long long> yt;       // of each target
+    std::vector<u64> in_start, in_list;
+    void learn(int r, double a, double b, double c, double d, double w, double s, double sb, u64 n_to) {
+        rule=r; ap=a; am=b; tp=c; tm=d; wmax=w; soft=s; sub=sb;
+        if (!x.empty()) return;
+        x.assign(weight.size(),0); xt.assign(weight.size(),0); y.assign(n_to,0); yt.assign(n_to,0);
+        in_start.assign(n_to+1,0);
+        for (u64 k=0;k<weight.size();++k) ++in_start[target(k)+1];
+        std::partial_sum(in_start.begin(),in_start.end(),in_start.begin());
+        in_list.resize(weight.size()); auto nx=in_start;
+        for (u64 k=0;k<weight.size();++k) in_list[nx[target(k)]++]=k;
+    }
+    void on_arrival(u64 k, u64 t, long long now, double h) {
+        const double post = y[t]*std::exp(-(now-yt[t])*h/tm);
+        double w = weight[k];
+        w -= am*post*(soft? w : wmax);
+        weight[k] = std::min(std::max(w,0.0),wmax);
+        x[k] = float(x[k]*std::exp(-(now-xt[k])*h/tp)+1); xt[k]=now;
+    }
+    void on_spike(u64 t, long long now, double h) {
+        for (u64 i=in_start[t];i<in_start[t+1];++i) { u64 k=in_list[i];
+            const double pre=x[k]*std::exp(-(now-xt[k])*h/tp);
+            double w=weight[k]; w += (ap*pre - sub)*(soft? wmax-w : wmax);
+            weight[k]=std::min(std::max(w,0.0),wmax); }
+        y[t]=y[t]*std::exp(-(now-yt[t])*h/tm)+1; yt[t]=now;
+    }
     u32 most = 0;                       // the longest delay, kept because the lists can be huge
     u32 longest() const { return most; }
 
@@ -121,6 +150,12 @@ struct Network {
             populations[p]->find_spikes(spikes[p]);
             spikes_until[p].push_back(spikes[p].size());
         }
+        for (Wire& wire : wires) if (wire.rule) { u64 from=0;
+            for (const Landing& land : wire.landings) {
+                const auto& all=spikes[land.population]; const auto& until=spikes_until[land.population];
+                for (u64 k=until[now-1-kept_from];k<until[now-kept_from];++k)
+                    if (all[k]>=land.shift && all[k]-land.shift<land.end-from) wire.on_spike(all[k]-land.shift+from, now-0, h);
+                from=land.end; } }
         for (Wire& wire : wires) send(wire, now);
         for (Probe& probe : probes) {
             if (probe.population < 0) continue;
@@ -143,6 +178,7 @@ struct Network {
                         Channel& ch = populations[land.population]->channels[land.channel];
                         (ch.alpha ? ch.b : ch.a)[t - from + land.shift] +=
                             wire.sign * ch.kick() * wire.weight[spike.next];
+                        if (wire.rule) wire.on_arrival(spike.next, t, now, h);
                         break;
                     }
                     from = land.end;
