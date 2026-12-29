@@ -81,8 +81,8 @@ class Live:
     def poll(self):
         """Take in what is new. True when there is something to draw."""
         run, now, spikes, flat, cut = self.runner.take()
-        fresh = run != self.run
-        if flat is not self.flat:
+        fresh, other = run != self.run, flat is not self.flat
+        if other:
             self.flat = flat
             self.places = Places(flat) if flat else None
             self._find_probes()
@@ -96,7 +96,7 @@ class Live:
             self.time, self.moment = cut, None
             self.relight()
         if now == self.time and not fresh and cut is None:
-            return False
+            return other
         if now > self.time:
             self.moment = None
         self.time, self.kept_from = now, max(self.kept_from, self.runner.kept_from)
@@ -436,6 +436,9 @@ class RunBar(QToolBar):
             new = True
         if (new or self._seen is None) and not (quiet and busy):
             self.show()
+        elif live.flat is not self._drawn:      # not drawing, but the charts must not keep what is gone
+            self.window_.show_chart()
+        self._drawn = live.flat
         if new or busy or self._seen is None:
             self.refresh()
         self._seen = None if quiet and busy else (live.run, live.time)
@@ -450,6 +453,7 @@ class RunBar(QToolBar):
             self._still = 0
 
     _still = 0
+    _drawn = None               # the network that the charts were last given
 
     def _speak(self, runner):
         if runner.notice:
@@ -579,6 +583,7 @@ class RunBar(QToolBar):
             live.runner.pause()
             live.runner.wait()
         live.poll()
+        self.show()
         ExportSettings(self).exec()
 
 

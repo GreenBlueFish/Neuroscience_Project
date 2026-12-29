@@ -225,6 +225,23 @@ def test_4_a_probe_during_a_run(running):
     equal(spikes(live), agree_without_probe.spikes)
 
 
+@pytest.mark.parametrize("quiet", [False, True])
+def test_a_probe_that_is_taken_away_while_paused(running, quiet):
+    """The charts must not go on drawing it. Nothing else tells them, because no time passed."""
+    w, bar = running, running.runbar
+    bar.step(10), rest(w)
+    w.document.add_probe("L4.exc", 1), rest(w)
+    bar.step(5), rest(w)
+    other = w.open_spikes()
+    assert w.chart.probes == other.chart.probes == ["probe"]
+    bar.set("no_drawing", quiet)
+    w.document.undo()
+    w.page.live.runner.wait()
+    bar.tick()
+    assert w.chart.probes == other.chart.probes == [] and not w.page.live.probed
+    w.chart.grab(), other.chart.grab()
+
+
 # -- cells ----------------------------------------------------------------------------------------
 
 def test_5_1_every_cell_has_a_dot():

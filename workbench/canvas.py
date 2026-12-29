@@ -1651,12 +1651,18 @@ class Bend(Tool):
         super().__init__(canvas)
         self.again = again          # it was already selected, so a plain click means the next one
         self.key, self.piece, self.bend, self.from_ = key, piece, bend, where
-        self.points = list(canvas.lines_of[key].laid)       # from the edge of the parts, not their outline
+        self.points = points = list(canvas.lines_of[key].laid)      # from the edge of the parts, not their outline
+        # Selecting the wire can have laid it out again, so find the piece on the path it has now.
+        if len(points) > 1:
+            self.piece = min(range(len(points) - 1), key=lambda i: gap(where, points[i], points[i + 1]))
+        if bend is not None:
+            inner = range(1, len(points) - 1)
+            self.bend = min(inner, key=lambda i: math.dist(points[i], (where.x(), where.y())), default=None)
         self.new = None
 
     def move(self, where, pixel, keys):
         by = where - self.from_
-        if self.new is None and by.manhattanLength() * self.canvas.zoom_now < 4:
+        if self.new is None and by.manhattanLength() * self.canvas.zoom_now < 4 or len(self.points) < 2:
             return
         free = keys & Qt.KeyboardModifier.ShiftModifier
         self.new = tidy(self._bend(by, free) if self.bend is not None else self._slide(by))[1:-1]
