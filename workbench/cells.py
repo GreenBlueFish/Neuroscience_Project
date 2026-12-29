@@ -10,7 +10,8 @@ from PySide6.QtWidgets import (QFormLayout, QHBoxLayout, QLabel, QLineEdit, QScr
                                QVBoxLayout, QWidget)
 
 from .activity import Places
-from .inspector import LABELS, UNITS
+from .boxes import LABELS
+from .fields_form import UNITS
 from .symbols import color_of
 
 GAP, HEAD = 12, 22

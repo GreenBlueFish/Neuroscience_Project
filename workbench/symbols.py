@@ -6,7 +6,7 @@ from colfile import fields as F
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QFont, QPainterPath, QPen, QPolygonF, QRadialGradient, QTransform
 
-from .view import BODY, CHIP_HEAD, CHIP_WIDTH, PIN_ROW, STEM, TAG_HEIGHT, TAG_WIDTH, USUAL, chip_height, pin_spot
+from .view import BODY, CHIP_HEAD, CHIP_WIDTH, STEM, TAG_HEIGHT, TAG_WIDTH, USUAL, chip_height, pin_spot
 
 B = BODY
 FONT = 11

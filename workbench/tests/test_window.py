@@ -15,9 +15,11 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QComboBox, QLineEdit, QPlainTextEdit, QPushButton, QToolButton
 from workbench import checkpoints, ends, symbols
 from workbench import view as V
-from workbench.canvas import PART_DATA, Bend, Canvas, HandWire, gap, level, upright
+from workbench.canvas import PART_DATA, Canvas
 from workbench.document import without_probes
+from workbench.geometry import gap, level, upright
 from workbench.route import crosses
+from workbench.tools import Bend, HandWire
 
 LEFT, MIDDLE = Qt.MouseButton.LeftButton, Qt.MouseButton.MiddleButton
 NONE, SHIFT = Qt.KeyboardModifier.NoModifier, Qt.KeyboardModifier.ShiftModifier

@@ -103,8 +103,8 @@ should move, or the other way round, choose under **More**, **Scrolling**.
 
 To read it, start with `document.py`, because everything else shows or changes what it holds. Then
 follow a run: `runner.py` makes the spikes, `Live` in `runbar.py` collects them, `charts.py` decides
-where they are shown and `spikes.py` draws them. Leave `canvas.py` and `route.py` for last. They are
-the longest and hardest, and nothing else depends on how they work inside.
+where they are shown and `spikes.py` draws them. Leave `routing.py`, `tools.py` and `route.py` for
+last. They are the hardest, and nothing else depends on how they work inside.
 
 | File | What it does |
 | --- | --- |
@@ -118,13 +118,18 @@ the longest and hardest, and nothing else depends on how they work inside.
 | `repeat.py`, `export.py` | The list of what was done in a run, and spikes to a file. No window code |
 | `runbar.py`, `cells.py` | The run bar with its settings, and single cells |
 | `charts.py`, `spikes.py` | Which charts there are and what each shows, and how one is drawn |
-| `canvas.py` | Draws, and handles the mouse |
+| `canvas.py` | The canvas: what is selected, looking around, and what each click starts |
+| `items.py`, `painting.py` | How a part and a wire look, and what is drawn around them |
+| `routing.py`, `geometry.py` | Which path each wire takes on the canvas, and the sums behind it |
+| `tools.py` | What the mouse is doing between a press and a release |
 | `symbols.py`, `theme.py` | One small drawing per kind of part, and the colours |
-| `inspector.py` | The settings, built from the tables in `colfile/fields.py` |
-| `window.py` | Tabs, buttons, problems and automatic saving |
+| `inspector.py` | The settings of whatever is selected |
+| `fields_form.py`, `boxes.py` | Turns the tables in `colfile/fields.py` into rows, and the boxes in them |
+| `window.py`, `pages.py` | The window with its buttons, panels and problems, and one tab of it |
+| `files.py`, `checkpoint_list.py`, `cell_tab.py` | Opening and saving, the list of checkpoints, and looking at cells |
 
 A setting added to `colfile/fields.py` appears in the settings panel by itself. A new kind of
-part needs a shape in `symbols.py` and a line in `PARTS` in `window.py`.
+part needs a shape in `symbols.py` and a line in `PARTS` in `pages.py`.
 
 ## Tests
 
