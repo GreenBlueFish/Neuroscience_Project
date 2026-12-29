@@ -13,7 +13,7 @@ Stage 5 makes connections learn, and proves it on networks small enough to check
 | 7. The pattern task | One column learns to tell two patterns apart, scored on a deep layer before and after | L2/3 or L5 clearly beats what it scored before practice |
 | 8. Chips and code | Your columns as boxes, a list to pick from, and Python beside the drawing | A column can be reused, changed per copy, and edited from both sides |
 | 9. Arrays | Grids of columns wired by one rule, and learning tested across them | Many columns learn something that one cannot |
-| Later | Active dendrites, plug-ins, reports to share, and pictures such as MNIST |  |
+| Later | Learning from reward, active dendrites, plug-ins, reports to share, and pictures such as MNIST |  |
 
 The text of the earlier stage 5 document is kept with the code, as a first draft for stage 8.
 
@@ -51,7 +51,7 @@ Ten cells saw two patterns that share half of their inputs. In each trial a fift
 | In stage 5 | Not in stage 5 |
 | --- | --- |
 | STDP on any wire between cells, with the two helpers | More built-in rules. You can add your own |
-| Short-term change: connections that tire or build up within a burst | Reward, or any signal that tells cells they were right |
+| Short-term change: connections that tire or build up within a burst | A built-in reward rule, and a part on the canvas that sends rewards. The place for them is built in, see Signals from elsewhere |
 | Your own learning rules, in Python | Compiling your own C++ rule inside the app. Adding a C++ file to the engine works |
 | A Patterns part that sends in the lessons | The readout and a score in the app, stage 7 |
 | Watching weights: over time, spread out, and cell by cell. Saving the latest ones and starting from them | Keeping the weights of every past moment. That would take too much memory |
@@ -120,7 +120,43 @@ class Mine:
         return w + s.rate * s.w_max * x
 ```
 
-The engine keeps x and y, and holds the weight in its bounds. Oja’s rule and BCM fit this shape with an extra memory per cell, which a rule can ask for by name. As with neuron models, the code is only ever read from the folder you chose.
+The engine keeps x and y, and holds the weight in its bounds. A rule can also ask for extra memories by name, for each connection or for each cell. Oja’s rule and BCM fit this shape. As with neuron models, the code is only ever read from the folder you chose.
+
+### Signals from elsewhere
+
+Some kinds of learning need news from outside the connection, such as a reward. No such rule is built in stage 5, but the place for one is, so that adding it later changes nothing else.
+
+Reward learning usually works in two steps. STDP does not change the weight at once, but leaves a fading note at the connection of what it would have changed. When a reward arrives, perhaps a second later, it turns the notes that are left into real changes.
+
+For that, a rule needs three things that plain STDP does not:
+
+| What the engine offers | What a reward rule uses it for |
+| --- | --- |
+| Extra memories for each connection, which fade at a speed the rule sets | The note |
+| Signals with a name and a value, sent to the whole network | The reward |
+| A third call, for when a signal comes in | Turning notes into changes |
+
+```python
+class Rewarded:
+    settings = {"rate": 0.01, "w_max": 1000, "tau_note": 1000}
+    memories = {"note": "tau_note"}         # one for each connection, fading
+    signals = ["reward"]
+
+    def arrives(self, w, x, y, s, m):
+        m.note -= y
+        return w
+
+    def fires(self, w, x, y, s, m):
+        m.note += x
+        return w
+
+    def signal(self, name, value, w, s, m):
+        return w + s.rate * s.w_max * value * m.note
+```
+
+In stage 5 a signal is sent from Python, with `net.signal("reward", 1)`. The file format reserves the name `signals` for a later part on the canvas that sends them. C++ rules get the same three things.
+
+A rule that asks for none of this costs nothing extra, in time or in memory.
 
 ## Short-term change
 
@@ -174,7 +210,7 @@ The drawing itself always keeps the starting weights. Practice never changes you
 The app knows the starting weights and the latest weights, and nothing in between. Saving them for every past moment would take far too much memory.
 
 - **Looking back changes nothing.** You see the spikes and voltages of that moment. The weights shown are the latest ones, and the app says so.
-- **Running on from the past** uses the latest weights. The network then does not do what it did the first time, because it has learned since. The recent traces x and y start at zero.
+- **Running on from the past** uses the latest weights. The network then does not do what it did the first time, because it has learned since. The recent traces x and y start at zero, and so do a rule's own memories.
 - **Save weights,** beside Start over, writes the latest weights to a file next to the drawing, such as `my-column.weights.npz`. Saving again replaces it.
 - **Start over from saved weights** is a second choice on the Start over button. If groups or wires were added or removed since, the saved weights no longer fit. The app then says so and uses the starting weights.
 
@@ -216,7 +252,7 @@ Learning goes into the C++ engine, because every arriving spike and every firing
 ```text
 engine/src/
   learning/        one small file for each rule, and the slot for your own
-  network.hpp      two places where a rule is called: on arrival, and on firing
+  network.hpp      three places where a rule is called: on arrival, on firing, on a signal
 workbench/
   weights.py       what is shown about weights. No window code
 examples/
@@ -250,7 +286,7 @@ Each connection that learns needs about 24 bytes more memory, on top of 16 today
 
 - **`spike_cost`** joins the STDP settings. A file without it means 0.
 - **`adaptive_threshold`** joins the settings of a group.
-- **`patterns`** joins the devices.
+- **`patterns`** joins the devices, and the name “signals” is reserved for later.
 
 Older files open and run as before. This becomes engine 0.3.0, so **you will publish and install it once,** about 3 minutes, with commands I give you.
 
@@ -265,6 +301,7 @@ Older files open and run as before. This becomes engine 0.3.0, so **you will pub
 - 1.5 The same file and seed SHALL give the same weights after the same time, at any speed and with any pauses.
 - 1.6 Learning SHALL work on every kind of wire between cells, with any delay and landing place, also in split layers and through pins.
 - 1.7 A rule written in Python SHALL be possible on any wire, and its code SHALL only be read from the folder the user chose.
+- 1.8 A rule SHALL be able to keep extra memories for each connection and each cell, and to react to a named signal, without a change to the rest of the engine. A small reward rule, used only in the tests, SHALL prove it in Python and in C++.
 
 ### 2. Helpers and short-term change
 
@@ -305,6 +342,7 @@ All of these run on Windows and Linux on GitHub.
 | Going back | Random jumps to look back leave every weight as it was. Running on from the past starts with the latest weights |
 | Changes in a run | Each change in the table about learned weights does what its row says |
 | Pictures | The curve, the weight row and the spread are drawn to images, and I look at each one |
+| Reward slot | With the test-only reward rule, weights match a sum by hand. Without a reward, none of them change |
 
 **What the lessons cannot prove.** They show that the rule is right and that small groups can use it. They do not show that a whole column will learn. My one try at that failed, and stage 7 is where it gets solved.
 
@@ -315,7 +353,7 @@ All of these run on Windows and Linux on GitHub.
 3. The cost per spike and the adaptive threshold. *Requirement 2*
 4. Short-term change. *Requirement 2*
 5. The Patterns part and the four lessons with their twins. *Requirement 4*
-6. Rules written in Python. *Requirement 1*
+6. Rules written in Python, and the slot for signals such as a reward. *Requirement 1*
 7. Going back in time, saving weights, repeating a run and changes during a run. *Requirement 3*
 8. The settings, the Learning switch and the three ways to watch weights. *Requirement 3*
 9. All tests on both systems, then the pictures.
