@@ -25,7 +25,8 @@ The rest is written as if you said yes to every suggestion.
 | --- | --- | --- |
 | Which learning rules come built in? | Only STDP, with a clear place to add your own in Python or C++ | One rule can be tested thoroughly. You know Oja, BCM and others, and can add them the day this works |
 | Should the two helpers below be on when you choose STDP? | Yes, with a tick box for each | Without both, a small group learned the task in only 1 of 15 trials |
-| What happens to learned weights when you change the drawing? | A change of a value keeps them. Adding or removing something starts the run over, and with it the weights | This is how every other change already works. You can save the learned weights first |
+
+**Already decided:** only the starting and the latest weights are kept, and you can save the latest. There is a place for reward and other outside signals, but no reward rule yet.
 
 ## What I tried first
 
@@ -40,11 +41,23 @@ Ten cells saw two patterns that share half of their inputs. In each trial a fift
 - **STDP alone fails here.** Every cell grows strong to everything, so all ten answer both patterns alike.
 - **An adaptive threshold** makes a cell that fires a lot harder to fire, so no cell can take over.
 - **A cost per spike** takes a little from all of a cell’s inputs each time it fires, so the inputs that did not help fade away.
-- **With both,** all ten cells ended up answering one pattern only, split 5 to 5 or 6 to 4.
+- **With both,** all ten LIF cells ended up answering one pattern only, split 5 to 5 or 6 to 4. Izhikevich cells did so nearly as cleanly.
 
 **Two checks against fooling myself.** With learning switched off, the scores stayed at 57% to 63%. With two identical patterns they stayed at 45% to 58%.
 
-**One warning for stage 7.** I also switched learning on between L4 and L2/3 of a full column with 2,000 cells, at three settings and without the adaptive threshold. L2/3 stayed close to guessing: 57% before, 53% to 56% after. A whole column will need more than switching learning on, so it makes sense to get the small cases right first.
+**The starting weights matter.** I also tried other ones, with LIF cells, two starts each and 600 practice trials:
+
+| Starting weight | How often each cell fired at first | Right after practice |
+| --- | --- | --- |
+| Half of the one above | Once in 30 to 50 trials | 55% to 64% |
+| Three quarters | Once in 6 trials | 76% to 85% |
+| The one above | Once in 3 trials | 97% to 100%, with 1,000 trials |
+| One and a half times | A little more than every second trial | 95% to 96% |
+| Double | In 4 of 5 trials | 62% to 77% |
+
+So a cell has to fire sometimes before it can learn, but not for everything. Firing for roughly every second or third pattern is a good place to start. Cells with a dendrite of two parts, as pyramidal cells have in the app, learned as well: 91% to 100% in six tries.
+
+**One warning for stage 7.** I also switched learning on between L4 and L2/3 of a full column with 2,000 cells, at three settings and without the adaptive threshold. L2/3 stayed close to guessing: 57% before, 53% to 56% after. One likely reason is the calm setting. It multiplies connections, so each L2/3 cell gets about 990 of them from only 568 L4 cells, and all L2/3 cells hear nearly the same. Fewer and stronger connections, and the adaptive threshold, are the first things to try in stage 7.
 
 ## Scope
 
@@ -72,7 +85,9 @@ time between the two
 
 ### The rule
 
-Each connection remembers how recently its input arrived, and each cell remembers how recently it fired. Both memories fade within about 20 ms.
+Its full name is pair-based, additive STDP. Each input spike is paired with each output spike, and the size of a change does not depend on the weight. The triplet and multiplicative versions are different rules, which you could add.
+
+Each connection remembers how recently its input arrived, and each cell remembers how recently it fired. Both memories fade with a time constant of 20 ms: about a third is left after 20 ms, and a twentieth after 60 ms.
 
 | When | What happens to the weight | What is remembered |
 | --- | --- | --- |
@@ -80,13 +95,13 @@ Each connection remembers how recently its input arrived, and each cell remember
 | The receiving cell **fires** | It goes up by (`a_plus` × x − `spike_cost`) × `w_max` | y goes up by 1 |
 | In between | Nothing | x fades with `tau_plus`, y with `tau_minus` |
 
-The weight always stays between 0 and `w_max`. Three details decide the exact numbers:
+A starting weight above the largest one is lowered to it. The weight always stays between 0 and `w_max`. Three details decide the exact numbers:
 
 - **The delay counts.** A spike takes effect when it arrives, not when it was sent.
 - **All spikes count,** not only the latest one, because x and y add up.
 - **Within one time step** arrivals come first. A spike that arrives in the same step in which the cell fires therefore counts as having helped.
 
-The weight is a size, as everywhere in the app. On a wire from inhibitory cells, stronger therefore means more inhibition.
+The weight is a size, as everywhere in the app. On a wire from inhibitory cells, stronger therefore means more inhibition. STDP is allowed there, but I only tried it on excitatory wires, and models often use another rule for inhibition.
 
 ### The two helpers
 
@@ -99,7 +114,7 @@ The weight is a size, as everywhere in the app. On a wire from inhibitory cells,
 | --- | --- | --- |
 | `a_plus`, `a_minus` | 0.01 and 0.0105 | My choice. Weakening is slightly larger, which limits how much random input strengthens |
 | `tau_plus`, `tau_minus` | 20 ms each | Usual values in models |
-| `w_max` | Twice the starting mean of the wire | My choice, used in all my trials |
+| `w_max` | Twice the starting mean of the wire | My choice. Three times the mean also worked |
 | `spike_cost` | 0.003 | Used in my trials. 0.002 and 0.005 also worked, with 81% to 95% right after 300 practice trials |
 | Threshold `step`, `tau` | 1 mV, 5,000 ms | Worked in all my trials |
 
@@ -120,7 +135,7 @@ class Mine:
         return w + s.rate * s.w_max * x
 ```
 
-The engine keeps x and y, and holds the weight in its bounds. A rule can also ask for extra memories by name, for each connection or for each cell. Oja’s rule and BCM fit this shape. As with neuron models, the code is only ever read from the folder you chose.
+The engine keeps x and y, and holds the weight in its bounds. In both methods, x and y are the values just before this spike. Oja’s rule fits as it is. BCM also needs a sliding threshold for each cell. For that, a rule can name memories for each cell and add a method cell\_fired, which is called once for every cell that fires. As with neuron models, the code is only ever read from the folder you chose.
 
 ### Signals from elsewhere
 
@@ -188,7 +203,7 @@ A wire that learns already carries a small square on the canvas.
 
 ### Watching weights
 
-- **Over time:** right-click a wire and choose **Watch its weights**. A row joins the chart at the bottom, with the mean as a line and a band around the middle half of the weights. It works like a probe: open it in its own window, and it lasts until you close the drawing.
+- **Over time:** right-click a wire and choose **Watch its weights**. A row joins the chart at the bottom, with the mean as a line and a band around the middle half of the weights. It is noted every 100 ms, which takes almost no memory. It works like a probe: open it in its own window, and it lasts until you close the drawing.
 - **Spread out:** the settings of a learning wire show a small chart of how many connections have which weight, now and at the start.
 - **Cell by cell:** in Cells, the lines of a ringed cell already get thicker with their weight. They now follow the run, and blue or red says whether each one has grown or shrunk since the start.
 
@@ -197,11 +212,11 @@ A wire that learns already carries a small square on the canvas.
 | You do this | The learned weights |
 | --- | --- |
 | Pause, step, change the speed, switch Learning off | Stay |
-| Change a learning setting, or a value of another wire or group | Stay |
+| Change a learning setting, or anything else that stage 4 uses from the next step on, such as neuron settings, delays and other weights | Stay |
 | Change the weight of the learning wire itself | That wire starts again from the new weight |
-| Drag back in time | Stay as they are now. Only spikes and voltages go back |
-| Start over, or add or remove a group or a wire | Go back to the starting weights, or to your saved ones if you choose that |
-| Close the drawing | Are lost, unless you saved them |
+| Drag back in time | Stay as they are now. Spikes, voltages and the adaptive threshold go back |
+| Start over, or change anything that starts the run over: adding or removing a group or wire, the number of cells, the chance of connecting, the seed, calm | Go back to the starting weights, or to your saved ones if you choose that |
+| Close the drawing | Are lost, unless you saved them. The app asks first if there is something to save |
 
 The drawing itself always keeps the starting weights. Practice never changes your file.
 
@@ -210,11 +225,12 @@ The drawing itself always keeps the starting weights. Practice never changes you
 The app knows the starting weights and the latest weights, and nothing in between. Saving them for every past moment would take far too much memory.
 
 - **Looking back changes nothing.** You see the spikes and voltages of that moment. The weights shown are the latest ones, and the app says so.
-- **Running on from the past** uses the latest weights. The network then does not do what it did the first time, because it has learned since. The recent traces x and y start at zero, and so do a rule's own memories.
+- **Running on from the past** uses the latest weights. The network then does not do what it did the first time, because it has learned since. The recent traces x and y start at zero, and so do a rule’s own memories.
+- **How far back:** you can run on from any saved moment, which is the last second at the present settings, in steps of 10 ms. Older spikes can still be looked at. Without learning, the app can run on from older moments too, by replaying from the start. With learning it does not, because a replay would need the weights of that time.
 - **Save weights,** beside Start over, writes the latest weights to a file next to the drawing, such as `my-column.weights.npz`. Saving again replaces it.
-- **Start over from saved weights** is a second choice on the Start over button. If groups or wires were added or removed since, the saved weights no longer fit. The app then says so and uses the starting weights.
+- **Start over from saved weights** is a second choice on the Start over button. They only fit the exact same connections. After a change of the groups, wires, number of cells, chance of connecting or seed, the app says that they no longer fit and uses the starting weights.
 
-The starting weights need no memory, because the same seed always draws them again.
+The starting weights need no memory, because the same seed always draws them again. After starting over from saved weights, those count as the start wherever the app compares now with the start.
 
 ## Four small lessons
 
@@ -241,7 +257,7 @@ Lessons 2 to 4 need input that the present stimulator cannot give, so a new devi
 | --- | --- | --- |
 | Together | Some cells often fire at the same moment, the rest at random | How many, how often, how reliably |
 | In order | One cell after another | How long one round takes, the pause between rounds |
-| Patterns | One of several sets of cells, picked at random | How many patterns, cells in each, how much they share, spikes missing, wrong spikes, the pause |
+| Patterns | One of several sets of cells, picked at random | How many patterns, cells in each, how much they share, spikes missing, wrong spikes, over how many ms the spikes are spread, the pause |
 
 It has its own seed, so the same file always gives the same lesson. Stage 7 uses the same part.
 
@@ -316,7 +332,7 @@ Older files open and run as before. This becomes engine 0.3.0, so **you will pub
 - 3.2 The app SHALL show the weights of a wire over time, how they are spread out, and those of one cell.
 - 3.3 WHEN the user goes back in time, the weights SHALL stay the latest ones, and looking back SHALL never change them. The app SHALL keep no past weights.
 - 3.4 The drawing and its file SHALL keep the starting weights.
-- 3.5 WHEN a run is repeated, every weight SHALL end the same. IF that run went on from a past moment while learning, THEN the app SHALL say that it cannot be repeated exactly.
+- 3.5 WHEN a run is repeated, every weight SHALL end the same. IF that run went on from a past moment while learning, or started from saved weights that were replaced since, THEN the app SHALL say that it cannot be repeated exactly.
 - 3.6 The app SHALL NOT limit or warn about how many connections learn.
 - 3.7 The user SHALL be able to save the latest weights, and to start over from them or from the starting weights.
 
@@ -339,7 +355,7 @@ All of these run on Windows and Linux on GitHub.
 | Nothing else changed | Every example without learning gives the same spikes as with engine 0.2.0 |
 | Lessons | All four, from five starts, for LIF and Izhikevich. The numbers are set before the test is run and are not adjusted to make it pass |
 | Twins | None of the twins learns, with a limit for each that is set before the test is run |
-| Going back | Random jumps to look back leave every weight as it was. Running on from the past starts with the latest weights |
+| Going back | Random jumps to look back leave every weight as it was. Running on from the past starts with the latest weights. Saved weights come back exactly, and are refused when the connections differ |
 | Changes in a run | Each change in the table about learned weights does what its row says |
 | Pictures | The curve, the weight row and the spread are drawn to images, and I look at each one |
 | Reward slot | With the test-only reward rule, weights match a sum by hand. Without a reward, none of them change |
@@ -360,7 +376,7 @@ All of these run on Windows and Linux on GitHub.
 
 Tasks 2 to 5 come before anything you can see, on purpose. If the lessons do not work, nothing after them matters.
 
-**What you need to do:** answer the three questions at the top, or say to use the suggestions.
+**What you need to do:** answer the two questions at the top, or say to use the suggestions.
 
 ## Sources
 
