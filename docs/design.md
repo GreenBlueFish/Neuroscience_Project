@@ -885,6 +885,8 @@ The work splits into seven stages, and each one leaves something usable. The fir
 | 6. Arrays | Grids, connection rules, sheet view | An array of any size connects from one rule |
 | 7. Research tools | Higher-order thalamus, active dendrites, STDP, plug-ins for data and models, reports, compare | A friend can open and repeat a result |
 
+**New order since Dec 29, 2026.** Stages 1 to 4 are built. From stage 5 on, learning comes first: 5 learning, 6 training runs, 7 the pattern task, 8 chips and code, 9 arrays, then the rest. The table in `stage-5.md` replaces rows 5 to 7 here. Where an older document says stage 5, 6 or 7, it means the old order.
+
 ### Splitting it between two accounts
 
 - **First account:** stages 1 and 2. This is the part that must be correct.
