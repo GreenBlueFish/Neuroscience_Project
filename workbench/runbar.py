@@ -439,8 +439,9 @@ class RunBar(QToolBar):
         elif live.flat is not self._drawn:      # not drawing, but the charts must not keep what is gone
             self.window_.charts.refresh()
         self._drawn = live.flat
-        if new or busy or self._seen is None:
+        if new or busy or self._busy or self._seen is None:
             self.refresh()
+        self._busy = busy
         self._seen = None if quiet and busy else (live.run, live.time)
         if not (quiet and busy):
             self.window_.cells_tick()
@@ -452,6 +453,7 @@ class RunBar(QToolBar):
         else:
             self._still = 0
 
+    _busy = False               # it was running at the last look, so the buttons say so
     _still = 0
     _drawn = None               # the network that the charts were last given
 

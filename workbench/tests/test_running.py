@@ -92,6 +92,17 @@ def test_1_1_the_keys_and_buttons(running, hand):
     agree(w)
 
 
+def test_pausing_between_two_steps_changes_the_button(running):
+    w, bar = running, running.runbar
+    bar.set("slower", 1e6)              # the next step is 100 seconds away
+    bar.run.click()
+    until(w, lambda: bar.run.text() == "Pause" and not w.page.live.runner._jobs)
+    w.page.live.runner.wait(), bar.tick()
+    bar.run.click()
+    rest(w)
+    assert bar.run.text() == "Run"
+
+
 def test_space_still_moves_the_view(running, hand):
     c = running.canvas
     QTest.keyPress(c, Qt.Key.Key_Space)
