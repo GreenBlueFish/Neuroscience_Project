@@ -1,0 +1,62 @@
+{
+  "format": 1,
+  "name": "learn-3-order",
+  "label": "Lesson 3: firing in order",
+  "notes": "The inputs fire one after another within 20 ms, again and again. The early ones become strong and the late ones fade. Set mixed to true, and none of them wins. All numbers are estimates.",
+  "populations": [
+    {
+      "id": "inputs",
+      "kind": "relay_first",
+      "layer": "thalamus",
+      "cells": 100,
+      "model": {
+        "name": "lif"
+      }
+    },
+    {
+      "id": "out",
+      "kind": "stellate",
+      "layer": "L4",
+      "cells": 1,
+      "model": {
+        "name": "lif"
+      }
+    }
+  ],
+  "devices": [
+    {
+      "id": "in_order",
+      "kind": "patterns",
+      "start": 0,
+      "on": "inputs",
+      "play": {
+        "kind": "in_order",
+        "every": 100,
+        "takes": 20,
+        "mixed": false
+      }
+    }
+  ],
+  "wires": [
+    {
+      "id": "learns",
+      "from": "inputs",
+      "to": "out",
+      "cells": "all",
+      "weight": 400,
+      "delay": 1,
+      "learning": {
+        "rule": "stdp",
+        "a_plus": 0.01,
+        "a_minus": 0.0105,
+        "tau_plus": 20,
+        "tau_minus": 20,
+        "w_max": 800,
+        "spike_cost": 0
+      }
+    }
+  ],
+  "run": {
+    "seed": 1
+  }
+}

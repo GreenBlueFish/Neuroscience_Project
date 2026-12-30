@@ -1,0 +1,74 @@
+{
+  "format": 1,
+  "name": "learn-1-pair",
+  "label": "Lesson 1: one connection",
+  "notes": "Two cells that are made to fire, `out` always 5 ms after `inputs`. The weight grows a little each time. Let `make_out` start at 95 instead, 5 ms before, and it shrinks. All numbers are estimates.",
+  "populations": [
+    {
+      "id": "inputs",
+      "kind": "relay_first",
+      "layer": "thalamus",
+      "cells": 1,
+      "model": {
+        "name": "lif"
+      }
+    },
+    {
+      "id": "out",
+      "kind": "stellate",
+      "layer": "L4",
+      "cells": 1,
+      "model": {
+        "name": "lif"
+      }
+    }
+  ],
+  "devices": [
+    {
+      "id": "make_inputs",
+      "kind": "patterns",
+      "start": 0,
+      "on": "inputs",
+      "play": {
+        "kind": "in_order",
+        "every": 100,
+        "takes": 0,
+        "mixed": false
+      }
+    },
+    {
+      "id": "make_out",
+      "kind": "patterns",
+      "start": 5,
+      "on": "out",
+      "play": {
+        "kind": "in_order",
+        "every": 100,
+        "takes": 0,
+        "mixed": false
+      }
+    }
+  ],
+  "wires": [
+    {
+      "id": "learns",
+      "from": "inputs",
+      "to": "out",
+      "cells": "all",
+      "weight": 50,
+      "delay": 1,
+      "learning": {
+        "rule": "stdp",
+        "a_plus": 0.01,
+        "a_minus": 0.0105,
+        "tau_plus": 20,
+        "tau_minus": 20,
+        "w_max": 100,
+        "spike_cost": 0
+      }
+    }
+  ],
+  "run": {
+    "seed": 1
+  }
+}

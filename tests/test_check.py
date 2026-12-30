@@ -37,6 +37,15 @@ def spread(**changes):
     return {"dist": "gaussian", "mean": 1, "variance": 1} | changes
 
 
+STDP = {"rule": "stdp", "a_plus": 0.01, "a_minus": 0.01, "tau_plus": 20, "tau_minus": 20, "w_max": 2}
+
+
+def plays(**changes):
+    play = {"kind": "patterns", "count": 2, "cells": 3, "shared": 0.5, "missing": 0, "wrong": 0, "spread": 10,
+            "every": 100} | changes
+    return {"id": "probe", "kind": "patterns", "on": "a", "play": {k: v for k, v in play.items() if v is not GONE}}
+
+
 # code or codes, then path = new value. Several changes can be given.
 CASES = [
     ("", {}),
@@ -101,6 +110,18 @@ CASES = [
     ("E04", {"wires.0.short_term": {}}), ("E09", {"wires.0.learning": {"rule": "hebb"}}), ("", {"wires.0.learning": "none"}),
     ("E10", {"wires.0.short_term": {"rule": "depress_facilitate", "U": 2, "tau_recover": 1, "tau_facilitate": 0}}),
     ("E05 E08", {"wires.0.to": "ghost", "wires.0.synapse": {"shape": [1], "tau": 1}}),
+    # learning
+    ("", {"wires.0.learning": STDP}), ("", {"wires.0.learning": STDP | {"spike_cost": 0.003, "fires_most": 0.5}}),
+    ("E04", {"wires.0.learning": {"rule": "stdp", "a_plus": 1, "a_minus": 1, "tau_plus": 1, "tau_minus": 1}}),
+    ("E10", {"wires.0.learning": STDP | {"spike_cost": -1}}), ("E10", {"wires.0.learning": STDP | {"fires_least": 25}}),
+    ("E20", {"wires.1.learning": STDP}), ("", {"wires.1.learning": "none"}), ("", {"defaults": {"wire": {"learning": STDP}}}),
+    ("", {"populations.0.adaptive_threshold": {"step": 1, "tau": 5000}}), ("", {"populations.0.adaptive_threshold": "none"}),
+    ("E04", {"populations.0.adaptive_threshold": {"step": 1}}), ("E10", {"populations.0.adaptive_threshold": {"step": 1, "tau": 0}}),
+    ("", {"devices.2": plays()}), ("", {"devices.2": plays(shared="chance")}), ("E08", {"devices.2": plays() | {"on": "ghost"}}),
+    ("E10", {"devices.2": plays(cells=6)}), ("E10", {"devices.2": plays(count=9)}), ("", {"devices.2": plays(count=9, shared="chance")}),
+    ("E10", {"devices.2": plays(spread=300)}), ("E09", {"devices.2": plays(kind="songs")}), ("E04", {"devices.2": plays(count=GONE)}),
+    ("E10", {"devices.2": plays(missing=2)}), ("", {"devices.2": plays() | {"start": 5, "seed": 3}}),
+    ("E08", {"wires.1.from": "probe", "devices.2": plays()}),
     # spreads
     ("E04", {"wires.0.weight": {"mean": 1, "variance": 1}}), ("E05", {"wires.0.weight": spread(dist=[1])}),
     ("E09", {"wires.0.weight": spread(dist="uniform")}), ("E05", {"wires.0.weight": spread(source=3)}),

@@ -13,8 +13,10 @@ from colfile import fields as F
 
 from . import _engine
 from .model import PythonModel
+from .patterns import for_engine
+from .rules import make_rule
 
-LATER = {"short_term": "Short-term change arrives in stage 7", "learning": "Learning arrives in stage 7"}
+THRESHOLDS = ("threshold", "v_threshold")           # settings that an adaptive threshold can raise
 MAX_EXACT_PARTS = 8
 LARGEST_MEAN = 500                      # spikes per step that one random number can give
 
@@ -55,6 +57,9 @@ class Wire:
     number: int = -1
     inputs: list = field(default_factory=list)          # numbers, for a wire from a device
     changed: bool = False               # some synapses were set by hand
+    learns: bool = False
+    learned: bool = False               # it has learned since the start, so its weights are its own
+    signals: list = field(default_factory=list)         # news that its learning rule listens to
 
 
 def as_spread(value, bounds):
@@ -171,7 +176,8 @@ def part_for(site, population):
 class Plan:
     """Builds the C++ network and remembers what every path means."""
 
-    def __init__(self, flat, models, progress=None):
+    def __init__(self, flat, models, progress=None, rules=None):
+        self.rules, self.learning_on = rules or {}, True
         self.flat, self.seed, self.h = flat, flat["run"]["seed"], flat["run"]["step"]
         self._refuse_later_stages()
         self._check_memory()            # before anything large is made
@@ -184,7 +190,7 @@ class Plan:
         self.members |= {p.path: [p] for p in self.populations}
         self.devices = {d["path"]: d for d in flat["devices"]}
         self.wires = {}
-        self.probes = {}
+        self.probes, self.patterns = {}, {}
         self.flat_of = {item["path"]: item for kind in ("populations", "wires", "devices") for item in flat[kind]}
         self.input_count = self.wire_count = 0
         self.core = _engine.Engine(self.h)
@@ -200,16 +206,18 @@ class Plan:
         for d in flat["devices"]:
             if d["kind"] == "probe":
                 self._add_probe(d)
+            elif d["kind"] == "patterns":
+                self.patterns[d["path"]] = self.core.add_pattern(
+                    [(p.number, shift, p.cells) for p, shift in self._landings(d["on"])], self.ends[d["on"]][1])
+                self.set_pattern(d)
         for p in self.populations:
             self._start(p)
+            self.adapt(p)
 
     def _refuse_later_stages(self):
         for w in self.flat["wires"]:
-            for key, why in LATER.items():
-                if w[key] != "none":
-                    raise NotImplementedError(f"{w['path']}: {why}.")
             if "chips" in w:
-                raise NotImplementedError(f"{w['path']}: Wires between arrays arrive in stage 6.")
+                raise NotImplementedError(f"{w['path']}: Wires between arrays arrive in stage 9.")
         for p in self.flat["populations"]:
             if p["solver"] not in ("auto", *_engine.solvers()):
                 raise NotImplementedError(f"{p['path']}: The solver \"{p['solver']}\" is not built yet.")
@@ -229,7 +237,7 @@ class Plan:
             count = {"random": lambda: w["p"] * a * b, "random_multi": lambda: synapse_count(w["p"], a, b, w.get("times", 1)),
                      "fixed_in": lambda: w["count"] * b, "fixed_out": lambda: w["count"] * a,
                      "one_to_one": lambda: a, "all": lambda: a * b}[w["cells"]]()
-            total += 16 * count
+            total += (16 if w["learning"] == "none" else 44) * count
             largest = max(largest, 36 * count)          # room to sort one wire while building
         total += sum(8 * p["cells"] * (30 + 8 * p["parts"]) for p in self.flat["populations"]) + largest
         self.memory_needed = int(total)
@@ -248,6 +256,7 @@ class Plan:
         rows = dendrite_rows(p.dendrite, p.parts) if p.parts > 1 else []
         p.number = self.core.add_population(
             p.cells, model, len(p.variables), names.index("refractory") if "refractory" in names else -1,
+            next((names.index(key) for key in THRESHOLDS if key in names), -1),
             [p.settings[key] for key in names], rows, p.parts - 1)
 
     def _start(self, p):
@@ -292,7 +301,41 @@ class Plan:
         else:
             record.number, self.wire_count = self.wire_count, self.wire_count + 1
             self.draw_wire(w)
+            self.tire(record, w)
+            self.teach(record, w)
         self.wires[w["path"]] = record
+
+    def teach(self, record, w, fresh=False):
+        """Give a wire the learning rule in the file. Its weights and what it remembers stay.
+
+        `fresh` is for connections that were put in another order, which makes it remember nothing.
+        """
+        if fresh:
+            self.core.stop_learning(record.number)
+        if w["learning"] == "none":
+            if record.learns:
+                self.core.stop_learning(record.number)
+            record.learns, record.signals = False, []
+            return
+        *rule, record.signals = make_rule(w["learning"], self.rules)
+        self.core.teach(record.number, *rule, self.learning_on)
+        record.learns = True
+
+    def tire(self, record, w):
+        """Give a wire the short-term change in the file."""
+        s = w["short_term"]
+        self.core.short_term(record.number, *((0, 1, 0) if s == "none" else
+                                              (s["U"], s["tau_recover"], s["tau_facilitate"])))
+
+    def adapt(self, p):
+        """Give a population the adaptive threshold in the file, or none."""
+        s = self.flat_of[p.path].get("adaptive_threshold")
+        if s and not any(key in p.settings for key in THRESHOLDS):
+            raise ValueError(f'{p.path}: an adaptive threshold needs a model with a setting called "threshold".')
+        self.core.adapt(p.number, *([np.full(p.cells, float(s[key])) for key in ("step", "tau")] if s else [[], []]))
+
+    def set_pattern(self, d):
+        self.core.set_pattern(self.patterns[d["path"]], *for_engine(d, self.ends[d["on"]][1], self.seed, self.h))
 
     def draw_wire(self, w, at=-1):
         """Make the synapses of a wire. With `at`, they replace the ones of that wire."""

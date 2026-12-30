@@ -1,0 +1,62 @@
+{
+  "format": 1,
+  "name": "learn-2-together",
+  "label": "Lesson 2: firing together",
+  "notes": "The first 50 inputs often fire at the same moment, the rest at moments of their own, all equally often. The connections of those that fire together win. Takes about a minute of the network's time. All numbers are estimates.",
+  "populations": [
+    {
+      "id": "inputs",
+      "kind": "relay_first",
+      "layer": "thalamus",
+      "cells": 100,
+      "model": {
+        "name": "lif"
+      }
+    },
+    {
+      "id": "out",
+      "kind": "stellate",
+      "layer": "L4",
+      "cells": 1,
+      "model": {
+        "name": "lif"
+      }
+    }
+  ],
+  "devices": [
+    {
+      "id": "together",
+      "kind": "patterns",
+      "start": 0,
+      "on": "inputs",
+      "play": {
+        "kind": "together",
+        "cells": 50,
+        "reliable": 0.7,
+        "every": 67
+      }
+    }
+  ],
+  "wires": [
+    {
+      "id": "learns",
+      "from": "inputs",
+      "to": "out",
+      "cells": "all",
+      "weight": 400,
+      "delay": 1,
+      "learning": {
+        "rule": "stdp",
+        "a_plus": 0.005,
+        "a_minus": 0.00525,
+        "tau_plus": 20,
+        "tau_minus": 20,
+        "w_max": 800,
+        "spike_cost": 0
+      }
+    }
+  ],
+  "run": {
+    "seed": 1
+  }
+}

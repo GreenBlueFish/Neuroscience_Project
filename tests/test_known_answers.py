@@ -28,7 +28,8 @@ def synapses(wire, cells):
     return synapse_count(wire["p"], cells[wire["from"]], cells[wire["to"]])
 
 
-@pytest.mark.parametrize("name", ["pair", "pd14", "two-areas", "split-layers"])
+@pytest.mark.parametrize("name", ["pair", "pd14", "two-areas", "split-layers", "learn-1-pair", "learn-2-together",
+                                  "learn-3-order", "learn-4-patterns"])
 def test_examples_have_no_problems(name):
     assert check(EXAMPLES / f"{name}.col.json") == []
 

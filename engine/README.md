@@ -10,7 +10,7 @@ your system from the [latest release](https://github.com/GreenBlueFish/Neuroscie
 
 ```
 python -m pip install -e .
-python -m pip install colengine --no-index --no-deps --find-links https://github.com/GreenBlueFish/Neuroscience_Project/releases/expanded_assets/engine-v0.2.0
+python -m pip install colengine --no-index --no-deps --find-links https://github.com/GreenBlueFish/Neuroscience_Project/releases/expanded_assets/engine-v0.3.0
 python -m pip install numpy
 ```
 
@@ -84,6 +84,53 @@ For long runs, `net.saving(None, spikes=100)` stops saving states and keeps only
 `Engine(..., progress=function)` tells you how far the building is, and stops when the function
 raises an error. Use one network from one thread at a time.
 
+## Learning
+
+A wire learns when the chip gives it a rule. The four `learn-` examples go from one connection to a
+group of cells that tells two patterns apart. This is the last one:
+
+```python
+net = Engine("examples/learn-4-patterns.col.json", save_every=None)
+print(net["learns"].weight[:5])         # the starting weights
+net.run(20000)                          # 200 rounds of practice
+print(net["learns"].weight[:5], net["learns"].spread)
+net.learning = False                    # every weight stays where it is now
+net.run(1000)
+print(net["patterns"].rounds(net.time - 500))   # when each round began, and which pattern it played
+net.save_weights("practised.npz")
+net.restart(weights="practised.npz")    # or restart() for the starting weights
+```
+
+Only the latest weights exist, because keeping those of every moment takes far too much memory. So
+`back` changes no weight of a wire that has learned, and `net.earliest` says how far back it can go.
+
+Two settings help cells to share the work. `spike_cost`, in the rule, makes every connection of a
+cell pay a little for each of its spikes. `adaptive_threshold`, on a population, makes cells that
+fire a lot harder to fire. Without both, most groups fail the last lesson.
+
+`short_term` on a wire makes connections tire or build up within a burst, with or without learning.
+
+### Your own learning rule
+
+`colengine/rules.py` lists everything a rule can have, such as more memories and rewards.
+
+```python
+class Oja:
+    settings = {"rate": 0.002, "w_max": 1600}
+
+    def fires(self, w, x, y, s):        # the cells that these connections go to fired
+        return w + s.rate * s.w_max * (x - w / s.w_max)
+
+lesson = read("examples/learn-4-patterns.col.json")
+lesson["wires"][0]["learning"] = {"rule": "plugin:oja", "rate": 0.003}
+net = Engine("examples/learn-4-patterns.col.json", lesson, rules={"oja": Oja})
+net.run(2000)
+print(net["learns"].spread)
+```
+
+For full speed, write it in C++: one file in `src/learning/`, one line in `src/learning/all.hpp`,
+its settings in `make_rule` in `colengine/rules.py`, and one table in `colfile/fields.py`.
+
 ## Your own neuron model
 
 Write a class and pass it in. The chip calls it `plugin:` and the name you give it.
@@ -125,7 +172,8 @@ from colengine import Engine, export_brian2
 export_brian2(Engine("examples/pair.col.json"), "pair_check", ms=100)
 ```
 
-This writes `pair_check.py`, which runs the same synapses and input in Brian2.
+This writes `pair_check.py`, which runs the same synapses and input in Brian2. It covers STDP and
+adaptive thresholds too, but not short-term change, the Patterns part or rules of your own.
 
 ## Work on the engine itself
 

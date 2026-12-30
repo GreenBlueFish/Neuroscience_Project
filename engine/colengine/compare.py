@@ -2,12 +2,13 @@
 
 from colfile import fields as F
 
-LIVE = {"background": ("rate",), "stimulator": ("size",)}       # device settings that can change
+LIVE = {"background": ("rate",), "stimulator": ("size",),       # device settings that can change
+        "patterns": ("play", "start", "seed")}
 WORDS = {"cells": "the number of cells in", "start": "the number of cells in", "parts": "the parts of",
          "solver": "the method of", "start_voltage": "the start voltage of", "model": "the neuron model of",
          "kind": "the kind of", "layer": "the layer of", "reaches": "the layers around",
          "p": "the chance of connecting in", "times": "the inputs of", "synapse": "the synapse of",
-         "site": "where it lands, in", "delay": "the delay from a device in"}
+         "site": "where it lands, in", "learning": "the learning rule of", "delay": "the delay from a device in"}
 
 
 def compare(plan, new):
@@ -46,7 +47,8 @@ def compare(plan, new):
         if not a or not b:
             return [], [], f"{path} was {'added' if b else 'removed'}"
         change = _changed(a, b)
-        if a["kind"] != b["kind"] or not set(change) <= set(LIVE[a["kind"]]) or None in change.values():
+        gone = {key for key, value in change.items() if value is None} - {"start", "seed"}
+        if a["kind"] != b["kind"] or not set(change) <= set(LIVE[a["kind"]]) or gone:
             return [], [], f"the timing or kind of {path}"
         jobs.append((path, change, None))
     return jobs, listeners, None
@@ -62,7 +64,10 @@ def _same(a, b):
 
 def _wire(plan, a, b):
     change = _changed(a, b)
-    live = ("weight",) if a["from"] in plan.devices else ("weight", "delay")
+    live = ("weight",) if a["from"] in plan.devices else ("weight", "delay", "learning", "short_term")
+    rule = change.get("learning", "none")
+    if rule != "none" and rule["rule"].startswith("plugin:") and rule["rule"][7:] not in plan.rules:
+        return {}, "learning"
     return change, next((key for key in change if key not in live), None)
 
 
@@ -70,6 +75,7 @@ def _population(plan, a, b):
     change = _changed(a, b)
     model, dendrite, start, own = (change.pop(key, None) for key in ("model", "dendrite", "start_voltage",
                                                                     "own_seeds"))
+    adapts = {key: change.pop(key) for key in ("adaptive_threshold",) if key in change}
     if change:
         return {}, next(iter(change))
     [p] = plan.members[a["path"]] if a["path"] in plan.members else [None]
@@ -90,4 +96,4 @@ def _population(plan, a, b):
             return {}, "start_voltage"
         out |= {key: value for part in (b["model"], b.get("dendrite", {})) for key, value in part.items()
                 if key in moved and F.is_spread(value)}
-    return ({}, "model") if None in out.values() else (out, None)
+    return ({}, "model") if None in out.values() else (out | adapts, None)

@@ -26,6 +26,7 @@ struct Izhikevich : Model {
         for (std::size_t i = 0; i < n; ++i)
             if (spiked[i]) { y[i] = settings[6][i]; y[n + i] += settings[7][i]; }
     }
+    int threshold() const override { return 3; }
     bool has_jacobian() const override { return true; }
     void jacobian(std::size_t n, const double* y, const double*, double* out) override {
         const double *C = of(0), *k = of(1), *rest = of(2), *thr = of(3), *a = of(4), *b = of(5);

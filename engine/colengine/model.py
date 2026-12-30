@@ -19,8 +19,9 @@ arguments are NumPy arrays with one value for each cell:
 More variables are named in `variables`, with where they start, as a number or a
 function of (v, s). They then follow v in every call, and `slope` and `after_spike` give
 back one value for each. A setting called `refractory` holds the voltage still for that
-many ms after a spike. A `slope_change` method lets the `implicit` solver use the model.
-It gives a list for each variable: its slope against every variable, then the current.
+many ms after a spike. A setting called `threshold` or `v_threshold` is the one that an adaptive
+threshold raises. A `slope_change` method lets the `implicit` solver use the model. It gives a list
+for each variable: its slope against every variable, then the current.
 A setting can also be {"default": 100, "above": 0}, with `low`, `high` or `above` as bounds.
 """
 
@@ -48,6 +49,10 @@ class PythonModel:
 
     def use(self, settings):
         self.s = SimpleNamespace(**settings)
+
+    def _set_threshold(self, now):
+        """The adaptive threshold moved, so methods see another threshold than the one that was set."""
+        setattr(self.s, "threshold" if "threshold" in self.defaults else "v_threshold", now)
 
     def _rows(self, parts, n):
         parts = parts if isinstance(parts, (tuple, list)) else (parts,)

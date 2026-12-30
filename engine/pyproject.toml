@@ -4,8 +4,8 @@ build-backend = "scikit_build_core.build"
 
 [project]
 name = "colengine"
-version = "0.2.0"
-description = "Run cortical column networks one time step at a time (stage 2)."
+version = "0.3.0"
+description = "Run cortical column networks one time step at a time, and let them learn."
 readme = "README.md"
 requires-python = ">=3.11"
 license = "MIT"

@@ -12,7 +12,8 @@ from colfile.cli import main
 from colfile.fields import json_schema
 
 ROOT = Path(__file__).parent.parent
-EXAMPLES = [ROOT / "examples" / f"{name}.col.json" for name in ("pair", "pd14", "two-areas", "split-layers")]
+EXAMPLES = [ROOT / "examples" / f"{name}.col.json" for name in ("pair", "pd14", "two-areas", "split-layers", "learn-1-pair", "learn-2-together",
+                                                      "learn-3-order", "learn-4-patterns")]
 SMALL = '{"format": 1, "name": "x"}'
 
 

@@ -168,6 +168,7 @@ A `share` may be a whole number or a decimal, read as the exact decimal that was
 | `parts` | 2 for pyramidal, 1 for others | Pieces per cell, counting the soma |
 | `dendrite` | From `defaults` | Used when `parts` is 2 or more |
 | `start_voltage` | The model’s resting voltage | Voltage of every part at time zero |
+| `adaptive_threshold` | `none` | Added in stage 5: `{"step": 1, "tau": 5000}` in mV and ms |
 | sub | None | Settings that differ in one sublayer, used only when the layer is apart |
 
 | Kind | Effect |
@@ -257,6 +258,8 @@ The numbers only show the shape of each object, and are not defaults. Every sett
 - `U` is above 0 and at most 1.
 - `tau_facilitate` is zero or more, and every other `tau` is above zero.
 - `a_plus`, `a_minus` and `w_max` are zero or more. STDP subtracts `a_minus`, so it is written as a positive number.
+
+Stage 5 added three settings that may be left out: `spike_cost`, a fraction of `w_max` that is 0 without it, and `fires_least` and `fires_most`, the limits for the advice on how often cells fire.
 
 Times are in ms and `w_max` is in pA. `a_plus` and `a_minus` are fractions of `w_max`. A learning rule may also be `plugin:<name>`, and its settings are kept without being checked. Conductance synapses come later, because their weights need a different unit.
 
@@ -364,10 +367,19 @@ A chip’s `n` covers only its own populations. Chips placed inside it keep thei
 | `stimulator` | `pattern`: `pulse`, `current` or `spikes`, with start, length and size |
 | `recorder` | `on`: a list of paths, and `what`: `spikes` or `rate` |
 | `probe` | `on`: one population path, and `cell`: a number |
+| `patterns` | Added in stage 5. `on`: one population path, and `play`: how it makes those cells fire. `start` in ms and `seed` may be left out |
 
 Background and stimulators send their output through ordinary wires. Recorders and probes have no wires, so they never change the network.
 
 Every setting in this table is needed, and a missing one is E04. A stimulator’s `size` is in pA for `pulse` and `current`, and in Hz for `spikes`.
+
+The `play` of a Patterns part has one of three kinds. All its settings are needed. `every` is how many ms there are from one round to the next.
+
+| `kind` | Settings besides `every` | What it does in each round |
+| --- | --- | --- |
+| `together` | `cells`, `reliable` | The first `cells` cells fire at one random moment, each with this chance. Otherwise, and for all other cells, a cell fires at a moment of its own |
+| `in_order` | `takes` in ms, `mixed` | All cells fire one after another. With `mixed`, their order is new in every round |
+| `patterns` | `count`, `cells`, `shared`, `missing`, `wrong`, `spread` in ms | One of the patterns fires, picked at random. `shared` is the part of its cells that all patterns have in common, or `chance` |
 
 ### Run settings
 

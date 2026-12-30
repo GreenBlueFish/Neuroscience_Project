@@ -2,6 +2,9 @@
 #pragma once
 #include "build.hpp"
 #include "cells.hpp"
+#include "learning/learning.hpp"
+#include "patterns.hpp"
+#include "short_term.hpp"
 
 namespace col {
 
@@ -32,8 +35,11 @@ struct Wire {
     std::vector<double> weight;
 
     // A spike on its way. `next` is the first synapse it has not reached yet.
-    struct Travelling { u64 source; long long step; u64 next; };
+    struct Travelling { u64 source; long long step; u64 next; double size; };
     std::vector<Travelling> travelling;
+
+    std::unique_ptr<Learning> learning;                 // or nothing, for a wire that does not learn
+    ShortTerm short_term;
 
     u32 most = 0;                       // the longest delay, kept because the lists can be huge
     u32 longest() const { return most; }
@@ -41,7 +47,8 @@ struct Wire {
     u64 target(u64 k) const { return target64.empty() ? target32[k] : target64[k]; }
 
     // Each list is let go as soon as it is used, because they can be very large.
-    void sort(std::vector<u64> source, std::vector<u64> to, std::vector<double> w,
+    // Gives back where each connection was before.
+    std::vector<u64> sort(std::vector<u64> source, std::vector<u64> to, std::vector<double> w,
               std::vector<u32> d, u64 n_from, bool wide) {
         const u64 count = source.size();
         start.assign(n_from + 1, 0);
@@ -64,6 +71,7 @@ struct Wire {
         delay.resize(count);
         for (u64 k = 0; k < count; ++k) delay[k] = d[order[k]];
         most = count ? *std::max_element(delay.begin(), delay.end()) : 0;
+        return order;
     }
 };
 
@@ -85,7 +93,9 @@ struct State {
     std::vector<Row> y;
     std::vector<std::vector<int>> hold;
     std::vector<std::vector<Channel>> channels;
+    std::vector<Row> raised;            // the adaptive thresholds
     std::vector<std::vector<Wire::Travelling>> travelling;      // for each wire
+    std::vector<ShortTerm> short_term;
 };
 
 struct Network {
@@ -97,6 +107,7 @@ struct Network {
     long long kept_from = 0;            // spikes up to this step are dropped. It is row 0 of spikes_until
     std::vector<Wire> wires;
     std::vector<Input> inputs;
+    std::vector<Pattern> patterns;
     std::vector<Probe> probes;
 
     explicit Network(double step) : h(step) {}
@@ -116,11 +127,14 @@ struct Network {
         for (auto& cells : populations)
             if (cells->has_extra) std::fill(cells->extra.begin(), cells->extra.end(), 0.0);
         for (Input& input : inputs) apply(input);
+        for (Pattern& pattern : patterns) play(pattern);
         for (std::size_t p = 0; p < populations.size(); ++p) {
+            populations[p]->move_threshold();
             populations[p]->advance();
             populations[p]->find_spikes(spikes[p]);
             spikes_until[p].push_back(spikes[p].size());
         }
+        for (Wire& wire : wires) if (wire.learning) wire.learning->fired(wire.weight, fired_targets(wire), now);
         for (Wire& wire : wires) send(wire, now);
         for (Probe& probe : probes) {
             if (probe.population < 0) continue;
@@ -133,6 +147,8 @@ struct Network {
     // A spike found in step s, with a delay of d, arrives once s + d steps are done.
     void arrive(Wire& wire) {
         std::size_t kept = 0;
+        Learning* learning = wire.learning.get();
+        reached.clear(); reached_cells.clear();
         for (auto& spike : wire.travelling) {
             const u64 last = wire.start[spike.source + 1];
             const long long age = now - spike.step;
@@ -142,16 +158,34 @@ struct Network {
                     if (t < land.end) {
                         Channel& ch = populations[land.population]->channels[land.channel];
                         (ch.alpha ? ch.b : ch.a)[t - from + land.shift] +=
-                            wire.sign * ch.kick() * wire.weight[spike.next];
+                            wire.sign * ch.kick() * (wire.weight[spike.next] * spike.size);
                         break;
                     }
                     from = land.end;
                 }
+                if (learning) { reached.push_back(spike.next); reached_cells.push_back(t); }
                 ++spike.next;
             }
-            if (spike.next < last) wire.travelling[kept++] = spike;
+            // Short-term change keeps a spike for as long as a new delay could still need its size.
+            if (spike.next < last || (wire.short_term.on() && age <= wire.most)) wire.travelling[kept++] = spike;
         }
         wire.travelling.resize(kept);
+        if (learning) learning->arrived(wire.weight, reached, reached_cells, now);
+    }
+
+    // The cells a wire goes to that fired in this step, counted in the wire.
+    const std::vector<u64>& fired_targets(const Wire& wire) {
+        reached_cells.clear();
+        u64 from = 0;
+        for (const Landing& land : wire.landings) {
+            const auto& all = spikes[land.population];
+            const auto& until = spikes_until[land.population];
+            for (u64 k = until[now - 1 - kept_from]; k < until[now - kept_from]; ++k)
+                if (all[k] >= land.shift && all[k] - land.shift < land.end - from)
+                    reached_cells.push_back(all[k] - land.shift + from);
+            from = land.end;
+        }
+        return reached_cells;
     }
 
     void send(Wire& wire, long long step) {
@@ -162,8 +196,9 @@ struct Network {
                 u64 cell = all[k];
                 if (cell < origin.first || cell >= origin.first + origin.count) continue;
                 u64 source = cell - origin.first + origin.shift;
+                const double size = wire.short_term.on() ? wire.short_term.spike(source, step) : 1;
                 if (wire.start[source] < wire.start[source + 1])
-                    wire.travelling.push_back({source, step, wire.start[source]});
+                    wire.travelling.push_back({source, step, wire.start[source], size});
             }
         }
     }
@@ -171,14 +206,19 @@ struct Network {
     // Works out again which spikes of a wire are on their way, after its delays changed.
     // `reach` was its longest delay. Any older spike had arrived everywhere and stays that way.
     void rebuild_travelling(Wire& wire, u32 reach) {
-        wire.travelling.clear();
-        const long long back = std::min(reach, wire.longest());
-        for (long long s = std::max(kept_from + 1, now - back); s <= now; ++s) send(wire, s);
+        if (wire.short_term.on()) {     // sending them again would tire the connections twice
+            for (auto& spike : wire.travelling) spike.next = wire.start[spike.source];
+        } else {
+            wire.travelling.clear();
+            const long long back = std::min(reach, wire.longest());
+            for (long long s = std::max(kept_from + 1, now - back); s <= now; ++s) send(wire, s);
+        }
         std::size_t kept = 0;
         for (auto& spike : wire.travelling) {
             const u64 last = wire.start[spike.source + 1];
             while (spike.next < last && wire.delay[spike.next] < now - spike.step) ++spike.next;
-            if (spike.next < last) wire.travelling[kept++] = spike;
+            if (spike.next < last || (wire.short_term.on() && now - spike.step <= wire.most))
+                wire.travelling[kept++] = spike;
         }
         wire.travelling.resize(kept);
     }
@@ -202,6 +242,19 @@ struct Network {
             probe.from = until;
         }
         kept_from = until;
+    }
+
+    void play(Pattern& pattern) {
+        const long long round = pattern.number(now);
+        if (round < 0) return;
+        const Pattern::Round& spikes_now = pattern.at(now);
+        const long long step = now - pattern.begin - round * pattern.every;
+        for (std::size_t i = 0; i < spikes_now.cell.size(); ++i) {
+            if (spikes_now.step[i] != step) continue;
+            for (const Pattern::Piece& piece : pattern.pieces)
+                if (spikes_now.cell[i] >= piece.shift && spikes_now.cell[i] - piece.shift < piece.count)
+                    populations[piece.population]->make_fire(spikes_now.cell[i] - piece.shift);
+        }
     }
 
     void apply(Input& input) {
@@ -230,16 +283,21 @@ struct Network {
     }
 
     State save() const {
-        State out{now, {}, {}, {}, {}};
+        State out{now, {}, {}, {}, {}, {}, {}};
         for (auto& cells : populations) {
             out.y.push_back(cells->y);
             out.hold.push_back(cells->hold);
             out.channels.push_back(cells->channels);
+            out.raised.push_back(cells->raised);
         }
-        for (auto& wire : wires) out.travelling.push_back(wire.travelling);
+        for (auto& wire : wires) {
+            out.travelling.push_back(wire.travelling);
+            out.short_term.push_back(wire.short_term);
+        }
         return out;
     }
 
+    // Learned weights are not part of a state, so they stay as they are now.
     void load(const State& state) {
         now = state.step;
         if (now < kept_from) {          // from before everything that is kept, so begin again there
@@ -252,6 +310,8 @@ struct Network {
             cells.y = state.y[p];
             cells.hold = state.hold[p];
             cells.channels = state.channels[p];
+            if (!cells.raised.empty() && !state.raised[p].empty()) cells.raised = state.raised[p];
+            else std::fill(cells.raised.begin(), cells.raised.end(), 0.0);
             cells.made.clear();
             spikes_until[p].resize(now - kept_from + 1);
             spikes[p].resize(spikes_until[p][now - kept_from]);
@@ -261,8 +321,19 @@ struct Network {
             if (now < probe.from) { probe.from = now; probe.record.clear(); }
             probe.record.resize((now - probe.from) * (1 + populations[probe.population]->pieces));
         }
-        for (std::size_t w = 0; w < wires.size(); ++w) wires[w].travelling = state.travelling[w];
+        for (std::size_t w = 0; w < wires.size(); ++w) {
+            Wire& wire = wires[w];
+            const ShortTerm& then = state.short_term[w];
+            wire.travelling = state.travelling[w];
+            if (wire.short_term.on() && !then.R.empty()) {      // its settings stay as they are now
+                wire.short_term.R = then.R; wire.short_term.u = then.u; wire.short_term.seen = then.seen;
+            } else if (wire.short_term.on()) wire.short_term.rest();
+            if (wire.learning) wire.learning->blank(now);
+        }
     }
+
+private:
+    std::vector<u64> reached, reached_cells;            // room for one step of one wire
 };
 
 }  // namespace col

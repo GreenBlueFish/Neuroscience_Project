@@ -1,4 +1,4 @@
-"""Run cortical column networks one time step at a time."""
+"""Run cortical column networks one time step at a time, and let them learn."""
 
 try:
     import colfile as _colfile  # noqa: F401

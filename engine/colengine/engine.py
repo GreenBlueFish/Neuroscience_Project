@@ -1,7 +1,10 @@
 """The class you use: step, run, look inside, change values and go back."""
 
 import copy
+import hashlib
+import json
 import math
+import os
 from difflib import get_close_matches
 
 import numpy as np
@@ -10,7 +13,9 @@ from colfile import flatten
 from colfile import fields as F
 
 from .compare import compare
+from .patterns import for_engine
 from .plan import Plan, dendrite_rows
+from .rules import make_rule
 
 TIDY_EVERY = 1000                       # steps between dropping old spikes
 
@@ -20,17 +25,20 @@ class Engine:
 
     chip: a path to a .col.json file. To run edits that are not saved, give the path they
     belong to and pass the edited chip as `unsaved`. A flat network from colfile works too.
-    models: neuron models written in Python, as {"name": Class}, for `plugin:name`.
+    models, rules: neuron models and learning rules written in Python, as {"name": Class}, for
+    `plugin:name`.
     save_every, keep: how often a state is saved for going back, and for how long, in ms.
     With save_every=None nothing is saved, and going back replays from the start.
     keep_spikes: how many ms of spikes and probe voltages to keep. None keeps them all.
     progress: called as progress(wires made, wires in all) while building. If it raises, the
     building stops.
+
+    Learned weights are the exception to going back: only the latest ones exist. See `back`.
     """
 
     def __init__(self, chip, unsaved=None, models=None, save_every=10, keep=1000, keep_spikes=None,
-                 progress=None):
-        self._plan = Plan(read_flat(chip, unsaved), models or {}, progress)
+                 progress=None, rules=None):
+        self._plan = Plan(read_flat(chip, unsaved), models or {}, progress, rules)
         self._core = self._plan.core
         self.h = self._plan.h
         self.edits = []                 # every change made, oldest first
@@ -59,6 +67,9 @@ class Engine:
     def step(self, steps=1):
         """Move forward by whole time steps."""
         core, end = self._core, self._core.now + steps
+        if self._plan.learning_on and steps > 0:
+            for wire in self._plan.wires.values():
+                wire.learned = wire.learned or wire.learns
         while core.now < end:
             stops = [end] + [(core.now // every + 1) * every for every in
                              (self._save_every, TIDY_EVERY if self._keep_spikes is not None else None) if every]
@@ -76,18 +87,59 @@ class Engine:
         self.step(self._steps(ms))
 
     def back(self, ms):
-        """Rewind by this many ms. Changes made after that point are dropped."""
+        """Rewind by this many ms. Changes made after that point are dropped.
+
+        Weights of the past are not kept. So once a wire has learned, it keeps its latest weights
+        and its present rule, and the network goes to a saved moment, at most `save_every` earlier
+        than you asked. It cannot go back further than `earliest`, except to the very start.
+        """
         target = self._core.now - self._steps(ms)
         if target < 0:
             raise ValueError(f"The network has only run for {self.time} ms.")
         saved = max(step for step in self._states if step <= target)
-        edits = [edit for edit in self.edits if edit["step"] <= target]
+        if self.has_learned:
+            if 0 < target < self._earliest():
+                raise ValueError(f"This network has learned, so it can only go back to {self.earliest:g} ms or later, "
+                                 "or to the very start. The weights it had before that are not kept.")
+            target = saved
+        self._rewind(saved, target)
+
+    def _earliest(self):
+        if not self.has_learned:
+            return 0
+        return min([step for step in self._states if step] or [self._core.now])
+
+    @property
+    def earliest(self):
+        """The first moment after the start that the network can go back to and run on from, in ms."""
+        return round(self._earliest() * self.h, 9)
+
+    @property
+    def has_learned(self):
+        """Has any wire learned since the start?"""
+        return any(wire.learned for wire in self._plan.wires.values())
+
+    def _rewind(self, saved, target, redraw=()):
+        again = []
         while self.edits and self.edits[-1]["step"] >= saved:
-            self.edits.pop()
-            self._undo.pop()()
+            again.append((self.edits.pop(), self._undo.pop()() or ()))
         self._states = {step: state for step, state in self._states.items() if step <= saved}
         self._core.load(self._states[saved])
-        self.play(edits[len(self.edits):])
+        for wire in redraw:
+            self._plan.draw_wire(self._plan.flat_of[wire.path], wire.number)
+            self._plan.teach(wire, self._plan.flat_of[wire.path])
+            wire.changed = False
+        for edit, kept in reversed(again):
+            if edit["step"] > target:
+                break
+            self.step(edit["step"] - self._core.now)
+            left = {name: value for name, value in edit["values"].items() if name not in kept}
+            if left or not kept:
+                self._do(edit | {"values": left})
+                self.edits[-1] = edit
+            else:                       # none of it was undone
+                self.edits.append(edit)
+                self._undo.append(lambda kept=kept: kept)
         self.step(target - self._core.now)
 
     def play(self, edits):
@@ -96,13 +148,76 @@ class Engine:
             if edit["step"] < self._core.now:
                 raise ValueError(f"An edit at {edit['step'] * self.h:g} ms is already in the past.")
             self.step(edit["step"] - self._core.now)
-            what = self[edit["path"]]
-            if edit.get("fire"):
-                what.fire(edit["cells"])
-            elif edit.get("file"):
-                what._change(edit["values"], edit.get("own"))
-            else:
-                what.set(cells=edit["cells"], **edit["values"])
+            self._do(edit)
+
+    def _do(self, edit):
+        if edit.get("signal"):
+            return self.signal(*edit["signal"])
+        if edit.get("switch"):
+            self.learning = edit["values"]["learning"]
+            return None
+        what = self[edit["path"]]
+        if edit.get("fire"):
+            what.fire(edit["cells"])
+        elif edit.get("file"):
+            what._change(edit["values"], edit.get("own"))
+        else:
+            what.set(cells=edit["cells"], **edit["values"])
+
+    # -- learning ----------------------------------------------------------------
+
+    @property
+    def learning(self):
+        """The Learning switch. While it is off, every weight stays where it is and all else goes on."""
+        return self._plan.learning_on
+
+    @learning.setter
+    def learning(self, on):
+        self._plan.learning_on = bool(on)
+        self._core.learning_on(bool(on))
+        self._log("", None, {"learning": bool(on)}, lambda: ("learning",), switch=True)
+
+    def signal(self, name, value=1.0):
+        """Send news, such as a reward, to every learning rule that listens to it."""
+        if not any(name in wire.signals for wire in self._plan.wires.values()):
+            raise ValueError(f'No learning rule here listens to "{name}".')
+        self._core.signal(name, float(value))
+        self._log("", None, {}, lambda: ("signal",) if self.has_learned else (), signal=[name, float(value)])
+
+    def restart(self, weights=None):
+        """Back to the start, with the starting weights, or with those from `save_weights`."""
+        saved = self._read_weights(weights) if weights is not None else {}
+        wires = [wire for wire in self._plan.wires.values() if wire.learned or wire.learns]
+        for wire in wires:
+            wire.learned = False        # so that nothing of what it learned is kept
+        self._rewind(0, 0, redraw=wires)
+        for path, values in saved.items():
+            self[path]._start_with(values)
+
+    def save_weights(self, path):
+        """Write the latest weights of every wire that learns or has learned to a .npz file."""
+        names = [wire.path for wire in self._plan.wires.values() if wire.learns or wire.learned]
+        if not names:
+            raise ValueError("No wire here learns, so there are no weights to save.")
+        about = {name: self[name]._sign() for name in names}
+        beside = f"{path}.part"
+        with open(beside, "wb") as file:
+            np.savez(file, about=json.dumps(about), **{f"w{i}": self[name].weight for i, name in enumerate(names)})
+        os.replace(beside, path)
+
+    def _read_weights(self, path):
+        try:
+            with np.load(path, allow_pickle=False) as data:
+                about = json.loads(str(data["about"]))
+                found = {name: data[f"w{i}"] for i, name in enumerate(about)}
+        except (OSError, KeyError, ValueError) as error:
+            raise ValueError(f"The weights in {path} cannot be read: {error}") from None
+        for name, sign in about.items():
+            wire = self._plan.wires.get(name)
+            if wire is None or wire.number < 0 or self[name]._sign() != sign:
+                raise ValueError(f"The saved weights do not fit any more, because the connections of {name} are "
+                                 "not the same ones.")
+        return found
 
     # -- following the file -------------------------------------------------------
 
@@ -202,6 +317,13 @@ def check_values(name, bounds, values):
         raise ValueError(f"{name}: {problems[0]}")
 
 
+def put(item, key, value):
+    if value is None:
+        item.pop(key, None)
+    else:
+        item[key] = value
+
+
 class PopulationView:
     """A population, a split one, or one part of it. Everything read is a copy."""
 
@@ -241,6 +363,9 @@ class PopulationView:
             return self._net._core.values(p.number)[p.variables.index(name)]
         if name in p.settings:
             return p.settings[name].copy()
+        if name == "raised":            # how far up the adaptive threshold is now, in mV
+            up = self._net._core.raised(p.number)
+            return up if len(up) else np.zeros(p.cells)
         if name in p.dendrite:
             value = p.dendrite[name]
             return np.full(p.cells, np.nan) if value is None else value.copy()
@@ -326,13 +451,20 @@ class PopulationView:
         core = self._net._core
         for p, shift in self._landings:
             core.fire(p.number, chosen[(chosen >= shift) & (chosen < shift + p.cells)] - shift)
-        self._net._log(self.path, cells, {}, lambda: [core.stop_fire(p.number) for p in self._members], fire=True)
+
+        def undo():
+            for p in self._members:
+                core.stop_fire(p.number)
+        self._net._log(self.path, cells, {}, undo, fire=True)
 
     def _change(self, values, own=None):
         """Give settings new values from the file, drawn as a fresh network would."""
         [p] = self._members
+        all_values, values = values, dict(values)
+        adapts = {key: values.pop(key) for key in ("adaptive_threshold",) if key in values}
         flat, before = self._net._plan.flat_of[p.path], (p, dict(p.settings), dict(p.dendrite), None)
         old = {key: copy.deepcopy(flat.get(key)) for key in ("model", "dendrite", "start_voltage")}
+        old_adapts = {key: flat.get(key) for key in adapts}
         old_own = list(flat.get("own_seeds", []))
         if own is not None:
             flat["own_seeds"][:] = own  # in place, because the drawing reads this list
@@ -358,12 +490,19 @@ class PopulationView:
             if own is not None:
                 flat["own_seeds"][:] = old_own
             self._restore([before])
+            self._adapt(p, old_adapts)
         try:
             self._send(p)
+            self._adapt(p, adapts)
         except ValueError:
             undo()
             raise
-        self._net._log(self.path, None, values, undo, file=True, **({} if own is None else {"own": list(own)}))
+        self._net._log(self.path, None, all_values, undo, file=True, **({} if own is None else {"own": list(own)}))
+
+    def _adapt(self, p, values):
+        for key, value in values.items():
+            put(self._net._plan.flat_of[p.path], key, value)
+            self._net._plan.adapt(p)
 
     def set(self, cells=None, **values):
         """Change voltages or settings now, for all cells or the ones in `cells`."""
@@ -455,6 +594,39 @@ class WireView:
         return weight[order]
 
     @property
+    def first_weight(self):
+        """The weight each connection of a learning wire had at the start, in pA."""
+        order = self._read()[4]
+        return self._net._core.first_weights(self._wire.number)[order].astype(float)
+
+    @property
+    def learns(self):
+        return self._wire.learns
+
+    @property
+    def spread(self):
+        """The mean weight, and the weights that a quarter are below and a quarter are above."""
+        return self._net._core.spread_of(self._wire.number)
+
+    def counts(self, top, bins=40):
+        """How many weights are in each of the equal steps from 0 to `top`, now and at the start."""
+        return self._net._core.counts_of(self._wire.number, float(top), bins)
+
+    def _sign(self):
+        """Different for any two wires that do not connect exactly the same cells."""
+        return hashlib.sha256(np.ascontiguousarray(self.pairs, dtype="<i8").tobytes()).hexdigest()
+
+    def _start_with(self, weight):
+        self._write({"weight": weight})
+        if self._wire.learns:
+            self._set_first(self.weight)
+
+    def _set_first(self, weight):
+        first = np.empty(len(weight), np.float32)
+        first[self._read()[4]] = weight
+        self._net._core.set_first_weights(self._wire.number, first)
+
+    @property
     def delay(self):
         """In ms, in whole steps."""
         if self._device:
@@ -482,16 +654,25 @@ class WireView:
             undo = lambda: self._write(old)
         else:                           # keep the order too, for pairs that are there twice
             _, *before = core.wire(number)
-            changed, self._wire.changed = self._wire.changed, True
+            wire, changed = self._wire, self._wire.changed
+            wire.changed = True
 
             def undo():
+                if wire.learned:        # what it learned since stays
+                    if "delay" in old:
+                        self._write({"delay": old["delay"]})
+                    return ("weight",)
                 core.restore_wire(number, *before)
-                self._wire.changed = changed
+                self._net._plan.teach(wire, self._net._plan.flat_of[wire.path], fresh=True)
+                wire.changed = changed
         self._write(new)
         self._net._log(self.path, cells, values, undo)
 
     def _change(self, values, _=None):
-        """Give the wire a new weight or delay from the file, drawn as a fresh network would."""
+        """Give the wire what changed in the file. Weights and delays are drawn as a fresh network would.
+
+        A wire that has learned keeps its weights, except when its own weight changes.
+        """
         core, plan, wire = self._net._core, self._net._plan, self._wire
         flat, number, changed = plan.flat_of[self.path], wire.number, wire.changed
         old = {name: flat[name] for name in values}
@@ -505,22 +686,51 @@ class WireView:
             flat.update(values)
             plan.resize_inputs(wire)
         else:
-            before = core.wire(number)[1:] if changed else None
+            drawn = bool({"weight", "delay"} & set(values))
+            before = core.wire(number)[1:] if changed and drawn and not wire.learned else None
 
             def undo():
-                flat.update(old)
-                if before:
+                stay = {"weight", "learning"} & set(old) if wire.learned else ()
+                flat.update({name: value for name, value in old.items() if name not in stay})
+                if wire.learned:
+                    if "delay" in old:
+                        self._redraw(keep=True)
+                elif before:
                     core.restore_wire(number, *before)
-                else:                   # drawing them again is lighter than keeping them
-                    plan.draw_wire(flat, number)
+                    plan.teach(wire, flat, fresh=True)
+                elif drawn:             # drawing them again is lighter than keeping them
+                    self._redraw()
+                elif "learning" in old:
+                    plan.teach(wire, flat)
+                if "short_term" in old:
+                    plan.tire(wire, flat)
                 wire.changed = changed
+                return stay
+            if values.get("learning", "none") != "none":
+                make_rule(values["learning"], plan.rules)       # says what is wrong before anything changes
             flat.update(values)
-            plan.draw_wire(flat, number)
-            wire.changed = False
+            if drawn:
+                self._redraw(keep=wire.learned and "weight" not in values)
+                wire.changed = False
+            elif "learning" in values:
+                plan.teach(wire, flat)
+            if "short_term" in values:
+                plan.tire(wire, flat)
         self._net._log(self.path, None, values, undo, file=True)
 
+    def _redraw(self, keep=False):
+        """Make the connections again from the file, and with `keep`, give them the weights they have now."""
+        plan, wire = self._net._plan, self._wire
+        now = (self.weight, self.first_weight if wire.learns else None) if keep else None
+        plan.draw_wire(plan.flat_of[self.path], wire.number)
+        plan.teach(wire, plan.flat_of[self.path])
+        if keep:
+            self._write({"weight": now[0]})
+            if wire.learns:
+                self._set_first(self.weight if now[1] is None else now[1])
+
     def _write(self, new):
-        core = self._net._core
+        core, first = self._net._core, None
         if self._device:
             first = 0
             for i, p, _ in self._wire.inputs:
@@ -537,11 +747,14 @@ class WireView:
         if "delay" in new:
             delay = np.empty(len(order), np.uint32)
             delay[order] = np.maximum(1, np.floor(new["delay"] / self._net.h + 0.5)).astype(np.uint32)
+            first = self.first_weight if self._wire.learns else None
         core.set_wire(self._wire.number, weight, delay)
+        if first is not None:           # the connections are in a new order
+            self._set_first(first)
 
 
 class DeviceView:
-    """Background, a stimulator, a recorder or a probe."""
+    """Background, a stimulator, patterns, a recorder or a probe."""
 
     def __init__(self, net, path):
         self._net, self.path = net, path
@@ -560,6 +773,22 @@ class DeviceView:
         """What a recorder saw, as {population: (times in ms, cells)}."""
         self._need("recorder")
         return {path: self._net[path].spikes for path in self._device["on"]}
+
+    def rounds(self, since=0, until=None):
+        """Which pattern each round plays, as (when it starts in ms, number of the pattern).
+
+        It lists the rounds that start from `since` on and before `until`, or before now.
+        """
+        self._need("patterns")
+        net, plan = self._net, self._net._plan
+        _, begin, every, *_ = for_engine(self._device, plan.ends[self._device["on"]][1], plan.seed, net.h)
+        begin -= 1                      # its first spikes come one step later
+        first = max(0, math.ceil((net._steps(since) - begin) / every))
+        last = math.ceil(((net._core.now if until is None else net._steps(until)) - begin) / every)
+        numbers = range(first, max(first, last))
+        number = plan.patterns[self.path]
+        return (np.round((begin + every * np.array(numbers, dtype=float)) * net.h, 9),
+                np.array([net._core.round(number, r)[0] for r in numbers], int))
 
     def rate(self, window=10):
         """Spikes per second per cell, as {population: (window start times, rates)}."""
@@ -605,7 +834,14 @@ class DeviceView:
     def _change(self, values, _=None):
         """Give the device a new rate or size from the file, drawn as a fresh network would."""
         plan, core, flat = self._net._plan, self._net._core, self._device
-        old = {name: flat[name] for name in values}
+        old = {name: flat.get(name) for name in values}
+        if self.kind == "patterns":
+            def play(new):
+                for name, value in new.items():
+                    put(flat, name, value)
+                plan.set_pattern(flat)
+            play(values)
+            return self._net._log(self.path, None, values, lambda: play(old), file=True)
         wires = [wire for wire in plan.wires.values() if wire.source == self.path]
         inputs = [(wire.path, i, *core.input(i)[:2]) for wire in wires for i, _, _ in wire.inputs]
 

@@ -397,6 +397,8 @@ _population = Object({
     "solver": Choice("auto", "exact", "exponential_euler", "rk2", "rk4", "implicit",
                      "dormand_prince"),
     "parts": COUNT, "dendrite": DENDRITE, "start_voltage": VALUE,
+    "adaptive_threshold": Or("none", Object({"step": Number(low=0), "tau": Number(above=0)},
+                                            need=("step", "tau"))),
 }, need=("id",))
 _sub_population = _population.without("id", "kind", "layer", "cells", share=Number(low=0))
 POPULATION = Object(_population.fields | {"sub": Map(Partial(_sub_population))}, need=("id",))
@@ -418,6 +420,7 @@ _wire = Object({
     "learning": Or("none", Tagged("rule", {"stdp": Object({
         "rule": TEXT, "a_plus": Number(low=0), "a_minus": Number(low=0),
         "tau_plus": Number(above=0), "tau_minus": Number(above=0), "w_max": Number(low=0),
+        "spike_cost": Number(low=0), "fires_least": Number(low=0, high=1), "fires_most": Number(low=0, high=1),
     }, need=("rule", "a_plus", "a_minus", "tau_plus", "tau_minus", "w_max"))}, plugins=True)),
     "self": Flag(), "p_scale": Number(low=0), "chips": ANY,
 })
@@ -432,14 +435,29 @@ PIN = Tagged("dir", {
 })
 
 
-def _device(**settings):
-    return Object({"id": NAME, "kind": TEXT} | settings, need=("id", *settings))
+def _device(maybe=(), **settings):
+    return Object({"id": NAME, "kind": TEXT} | settings, need=("id", *(key for key in settings if key not in maybe)))
+
+
+def _play(**settings):
+    """One way of playing patterns: a round starts every so many ms."""
+    return Object({"kind": TEXT} | settings | {"every": Number(above=0)}, need=(*settings, "every"))
+
+
+CHANCE = Number(low=0, high=1)
+PLAY = Tagged("kind", {
+    "together": _play(cells=COUNT, reliable=CHANCE),
+    "in_order": _play(takes=Number(low=0), mixed=Flag()),
+    "patterns": _play(count=COUNT, cells=COUNT, shared=Or("chance", CHANCE), missing=CHANCE, wrong=CHANCE,
+                      spread=Number(low=0)),
+})
 
 
 DEVICE = Tagged("kind", {
     "background": _device(rate=NOT_NEGATIVE, inputs=INDEX),
     "stimulator": _device(pattern=Choice("pulse", "current", "spikes"), start=NOT_NEGATIVE,
                           length=NOT_NEGATIVE, size=VALUE),
+    "patterns": _device(("start", "seed"), on=TEXT, play=PLAY, start=Number(low=0), seed=Number(whole=True)),
     "recorder": _device(on=List(TEXT), what=Choice("spikes", "rate")),
     "probe": _device(on=TEXT, cell=INDEX),
 })
@@ -491,6 +509,8 @@ POPULATION_DEFAULTS = {
     "dendrite": {"length": 500, "diameter": 2, "membrane_resistance": 12500,
                  "inner_resistance": 50, "membrane_capacitance": 0.8, "coupling": "auto"},
 }
+# How often a cell should fire at first, as a share of the patterns, so that its connections can learn.
+FIRES = {"fires_least": 0.25, "fires_most": 0.6}
 WIRE_DEFAULTS = {
     "cells": "random", "synapse": {"shape": "exponential", "tau": 0.5}, "site": "soma",
     "short_term": "none", "learning": "none", "self": False,

@@ -1,0 +1,101 @@
+{
+  "format": 1,
+  "name": "learn-4-patterns",
+  "label": "Lesson 4: telling two patterns apart",
+  "notes": "Two patterns that share half of their inputs, in a random order. At first every cell answers to both. After about 1,000 rounds each answers to one of them only. All numbers are estimates.",
+  "populations": [
+    {
+      "id": "inputs",
+      "kind": "relay_first",
+      "layer": "thalamus",
+      "cells": 100,
+      "model": {
+        "name": "lif"
+      }
+    },
+    {
+      "id": "out",
+      "kind": "stellate",
+      "layer": "L4",
+      "cells": 10,
+      "model": {
+        "name": "lif"
+      },
+      "adaptive_threshold": {
+        "step": 1,
+        "tau": 5000
+      }
+    },
+    {
+      "id": "inhibitor",
+      "kind": "pv",
+      "layer": "L4",
+      "cells": 1,
+      "model": {
+        "name": "lif"
+      }
+    }
+  ],
+  "devices": [
+    {
+      "id": "patterns",
+      "kind": "patterns",
+      "start": 0,
+      "on": "inputs",
+      "play": {
+        "kind": "patterns",
+        "cells": 30,
+        "every": 100,
+        "count": 2,
+        "shared": 0.5,
+        "missing": 0.2,
+        "wrong": 0.03,
+        "spread": 10
+      }
+    }
+  ],
+  "wires": [
+    {
+      "id": "learns",
+      "from": "inputs",
+      "to": "out",
+      "cells": "all",
+      "weight": {
+        "dist": "gaussian",
+        "mean": 800,
+        "variance": 25600.0,
+        "min": 0,
+        "source": "estimate"
+      },
+      "delay": 1,
+      "learning": {
+        "rule": "stdp",
+        "a_plus": 0.01,
+        "a_minus": 0.0105,
+        "tau_plus": 20,
+        "tau_minus": 20,
+        "w_max": 1600,
+        "spike_cost": 0.003
+      }
+    },
+    {
+      "id": "excite",
+      "from": "out",
+      "to": "inhibitor",
+      "cells": "all",
+      "weight": 8000,
+      "delay": 0.5
+    },
+    {
+      "id": "inhibit",
+      "from": "inhibitor",
+      "to": "out",
+      "cells": "all",
+      "weight": 3000,
+      "delay": 0.5
+    }
+  ],
+  "run": {
+    "seed": 1
+  }
+}

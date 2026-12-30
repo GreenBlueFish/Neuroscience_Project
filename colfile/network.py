@@ -530,12 +530,30 @@ class Network:
                 paths.append(_part_path(population, part))
                 cells = next((p.cells for p in population.parts if p.name == part), population.cells)
                 cell = item.get("cell", 0)
+                if item["kind"] == "patterns":
+                    self._check_play(node, item["play"], cells, f"{where}/play", target)
                 if cells is not None and cell is not BAD and cell >= cells:
                     node.log("E10", f"{where}/cell", f"{target} has {cells} cells, counted from 0.")
             flat = {"path": node.full(name)} | {k: v for k, v in item.items() if k != "id"}
             if targets:
                 flat["on"] = paths if isinstance(on, list) else "".join(paths)
             self.devices.append(flat)
+
+    @staticmethod
+    def _check_play(node, play, cells, where, target):
+        """Are there enough cells, and does a round end before the next one starts?"""
+        if play is BAD or BAD in play.values():
+            return
+        need, unit = play.get("cells", 1), "cells"
+        if play["kind"] == "patterns" and play["shared"] != "chance":
+            common = int(play["cells"] * play["shared"] + 0.5)
+            need, unit = common + play["count"] * (play["cells"] - common), "cells for this many patterns"
+        if cells is not None and need > cells:
+            node.log("E10", f"{where}/cells", f"This needs {need} {unit}, and {target} has {cells}.",
+                     'Let them share more, or set shared to "chance".' if need > play.get("cells", 1) else "")
+        for key in ("takes", "spread"):
+            if play.get(key, 0) > play["every"]:
+                node.log("E10", f"{where}/{key}", f'"{key}" is longer than the {play["every"]:g} ms until the next round.')
 
     def _check_pins(self, node):
         for name, (kind, pin) in node.file.items.items():
@@ -658,6 +676,8 @@ class Network:
         rule = wire["cells"]
         if from_device:
             self._refuse(node, written, ("cells", "p"), where, "a device reaches every cell")
+            self._refuse(node, {key: value for key, value in written.items() if value != "none"},
+                         ("learning", "short_term"), where, "a device has no cells that fire")
         elif start and stop:
             need = {"random": "p", "random_multi": "p", "fixed_in": "count", "fixed_out": "count"}.get(
                 rule if isinstance(rule, str) else "")
@@ -746,7 +766,7 @@ class Network:
         if source.population is None:   # a device reaches every cell
             for key in ("p", "count", "self"):
                 wire.pop(key, None)
-            wire["cells"] = "all"
+            wire |= {"cells": "all", "learning": "none", "short_term": "none"}
         elif landing and BAD not in (scale, wire.get("p")) and scale != 1:
             wire["p"] = wire.get("p", 0) * scale
             if wire["p"] > 1:
@@ -875,6 +895,8 @@ def _flat_population(path, population, place, settings, reaches):
         out["dendrite"] = {"rest": resting} | settings["dendrite"]
         out["reaches"] = reaches
     out["start_voltage"] = settings.get("start_voltage", resting)
+    if settings.get("adaptive_threshold", "none") != "none":
+        out["adaptive_threshold"] = settings["adaptive_threshold"]
     return out
 
 

@@ -15,6 +15,7 @@ struct Lif : Model {
     void reset(std::size_t n, double* v, const char* spiked) override {
         for (std::size_t c = 0; c < n; ++c) if (spiked[c]) v[c] = settings[4][c];
     }
+    int threshold() const override { return 3; }
     bool has_jacobian() const override { return true; }
     void jacobian(std::size_t n, const double*, const double*, double* out) override {
         for (std::size_t c = 0; c < n; ++c) {

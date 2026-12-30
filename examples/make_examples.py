@@ -1,4 +1,4 @@
-"""Makes pd14, two-areas, split-layers and the JSON Schema.
+"""Makes pd14, two-areas, split-layers, the four learning lessons and the JSON Schema.
 
 Run from the repo folder: python examples/make_examples.py
 """
@@ -138,8 +138,66 @@ def split_layers():
     }
 
 
+def lesson(name, model="lif"):
+    """One of the four small networks that learn. Other models need other weights to fire as often."""
+    weak, strong = {"lif": (400, 800), "izhikevich": (200, 500)}[model]
+
+    def cells(id, count, kind="stellate", **more):
+        return {"id": id, "kind": kind, "layer": "thalamus" if kind == "relay_first" else "L4", "cells": count,
+                "model": {"name": model if id == "out" else "lif"}} | more
+
+    def stdp(start, **more):
+        return {"rule": "stdp", "a_plus": 0.01, "a_minus": 0.0105, "tau_plus": 20, "tau_minus": 20,
+                "w_max": 2 * start, "spike_cost": 0} | more
+
+    def learns(start, weight=None, **more):
+        return {"id": "learns", "from": "inputs", "to": "out", "cells": "all", "weight": weight or start,
+                "delay": 1, "learning": stdp(start, **more)}
+
+    def plays(id, on, kind, start=0, **more):
+        return {"id": id, "kind": "patterns", "on": on, "play": {"kind": kind, **more}, "start": start}
+
+    inputs, out = cells("inputs", 100, "relay_first"), cells("out", 1)
+    if name == "learn-1-pair":
+        words = ("Two cells that are made to fire, `out` always 5 ms after `inputs`. The weight grows a little each "
+                 "time. Let `make_out` start at 95 instead, 5 ms before, and it shrinks.")
+        inputs["cells"] = 1
+        devices = [plays("make_inputs", "inputs", "in_order", 0, takes=0, mixed=False, every=100),
+                   plays("make_out", "out", "in_order", 5, takes=0, mixed=False, every=100)]
+        wires = [learns(50)]
+    elif name == "learn-2-together":
+        words = ("The first 50 inputs often fire at the same moment, the rest at moments of their own, all equally "
+                 "often. The connections of those that fire together win. Takes about a minute of the network's time.")
+        devices = [plays("together", "inputs", "together", cells=50, reliable=0.7, every=67)]
+        wires = [learns(weak, a_plus=0.005, a_minus=0.00525)]
+    elif name == "learn-3-order":
+        words = ("The inputs fire one after another within 20 ms, again and again. The early ones become strong and "
+                 "the late ones fade. Set mixed to true, and none of them wins.")
+        devices = [plays("in_order", "inputs", "in_order", takes=20, mixed=False, every=100)]
+        wires = [learns(weak)]
+    else:
+        words = ("Two patterns that share half of their inputs, in a random order. At first every cell answers to both. "
+                 "After about 1,000 rounds each answers to one of them only.")
+        out |= {"cells": 10, "adaptive_threshold": {"step": 1, "tau": 5000}}
+        devices = [plays("patterns", "inputs", "patterns", count=2, cells=30, shared=0.5, missing=0.2, wrong=0.03,
+                         spread=10, every=100)]
+        start = Spread(dist="gaussian", mean=strong, variance=(strong / 5) ** 2, min=0, source="estimate")
+        wires = [learns(strong, start, spike_cost=0.003),
+                 {"id": "excite", "from": "out", "to": "inhibitor", "cells": "all", "weight": 8000, "delay": 0.5},
+                 {"id": "inhibit", "from": "inhibitor", "to": "out", "cells": "all", "weight": 3000, "delay": 0.5}]
+    return {"format": 1, "name": name, "label": {"1": "Lesson 1: one connection", "2": "Lesson 2: firing together",
+                                                 "3": "Lesson 3: firing in order",
+                                                 "4": "Lesson 4: telling two patterns apart"}[name[6]],
+            "notes": words + " All numbers are estimates.",
+            "populations": [inputs, out, *([cells("inhibitor", 1, "pv")] if name == LESSONS[3] else [])],
+            "devices": devices, "wires": wires, "run": {"seed": 1}}
+
+
+LESSONS = ("learn-1-pair", "learn-2-together", "learn-3-order", "learn-4-patterns")
+
+
 if __name__ == "__main__":
-    for chip in (pd14(), two_areas(), split_layers()):
+    for chip in (pd14(), two_areas(), split_layers(), *map(lesson, LESSONS)):
         save(chip, HERE / f"{chip['name']}.col.json")
     schema = HERE.parent / "schema" / "col.schema.json"
     schema.parent.mkdir(exist_ok=True)

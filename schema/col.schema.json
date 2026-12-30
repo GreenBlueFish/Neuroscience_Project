@@ -1208,6 +1208,27 @@
                   }
                 }
               ]
+            },
+            "adaptive_threshold": {
+              "anyOf": [
+                {
+                  "const": "none"
+                },
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "step": {
+                      "type": "number",
+                      "minimum": 0
+                    },
+                    "tau": {
+                      "type": "number",
+                      "exclusiveMinimum": 0
+                    }
+                  }
+                }
+              ]
             }
           }
         },
@@ -1448,6 +1469,20 @@
                         "w_max": {
                           "type": "number",
                           "minimum": 0
+                        },
+                        "spike_cost": {
+                          "type": "number",
+                          "minimum": 0
+                        },
+                        "fires_least": {
+                          "type": "number",
+                          "minimum": 0,
+                          "maximum": 1
+                        },
+                        "fires_most": {
+                          "type": "number",
+                          "minimum": 0,
+                          "maximum": 1
                         }
                       }
                     },
@@ -3273,6 +3308,31 @@
               }
             ]
           },
+          "adaptive_threshold": {
+            "anyOf": [
+              {
+                "const": "none"
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "step": {
+                    "type": "number",
+                    "minimum": 0
+                  },
+                  "tau": {
+                    "type": "number",
+                    "exclusiveMinimum": 0
+                  }
+                },
+                "required": [
+                  "step",
+                  "tau"
+                ]
+              }
+            ]
+          },
           "sub": {
             "type": "object",
             "additionalProperties": {
@@ -4432,6 +4492,27 @@
                       }
                     }
                   ]
+                },
+                "adaptive_threshold": {
+                  "anyOf": [
+                    {
+                      "const": "none"
+                    },
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "step": {
+                          "type": "number",
+                          "minimum": 0
+                        },
+                        "tau": {
+                          "type": "number",
+                          "exclusiveMinimum": 0
+                        }
+                      }
+                    }
+                  ]
                 }
               }
             }
@@ -4722,6 +4803,150 @@
               "pattern",
               "size",
               "start"
+            ]
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_.-]+$"
+              },
+              "kind": {
+                "const": "patterns"
+              },
+              "on": {
+                "type": "string"
+              },
+              "play": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "kind": {
+                        "const": "together"
+                      },
+                      "cells": {
+                        "type": "integer",
+                        "minimum": 1
+                      },
+                      "reliable": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 1
+                      },
+                      "every": {
+                        "type": "number",
+                        "exclusiveMinimum": 0
+                      }
+                    },
+                    "required": [
+                      "cells",
+                      "every",
+                      "kind",
+                      "reliable"
+                    ]
+                  },
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "kind": {
+                        "const": "in_order"
+                      },
+                      "takes": {
+                        "type": "number",
+                        "minimum": 0
+                      },
+                      "mixed": {
+                        "type": "boolean"
+                      },
+                      "every": {
+                        "type": "number",
+                        "exclusiveMinimum": 0
+                      }
+                    },
+                    "required": [
+                      "every",
+                      "kind",
+                      "mixed",
+                      "takes"
+                    ]
+                  },
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "kind": {
+                        "const": "patterns"
+                      },
+                      "count": {
+                        "type": "integer",
+                        "minimum": 1
+                      },
+                      "cells": {
+                        "type": "integer",
+                        "minimum": 1
+                      },
+                      "shared": {
+                        "anyOf": [
+                          {
+                            "const": "chance"
+                          },
+                          {
+                            "type": "number",
+                            "minimum": 0,
+                            "maximum": 1
+                          }
+                        ]
+                      },
+                      "missing": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 1
+                      },
+                      "wrong": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 1
+                      },
+                      "spread": {
+                        "type": "number",
+                        "minimum": 0
+                      },
+                      "every": {
+                        "type": "number",
+                        "exclusiveMinimum": 0
+                      }
+                    },
+                    "required": [
+                      "cells",
+                      "count",
+                      "every",
+                      "kind",
+                      "missing",
+                      "shared",
+                      "spread",
+                      "wrong"
+                    ]
+                  }
+                ]
+              },
+              "start": {
+                "type": "number",
+                "minimum": 0
+              },
+              "seed": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "id",
+              "kind",
+              "on",
+              "play"
             ]
           },
           {
@@ -5121,6 +5346,20 @@
                       "w_max": {
                         "type": "number",
                         "minimum": 0
+                      },
+                      "spike_cost": {
+                        "type": "number",
+                        "minimum": 0
+                      },
+                      "fires_least": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 1
+                      },
+                      "fires_most": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 1
                       }
                     },
                     "required": [
@@ -5391,6 +5630,20 @@
                             "w_max": {
                               "type": "number",
                               "minimum": 0
+                            },
+                            "spike_cost": {
+                              "type": "number",
+                              "minimum": 0
+                            },
+                            "fires_least": {
+                              "type": "number",
+                              "minimum": 0,
+                              "maximum": 1
+                            },
+                            "fires_most": {
+                              "type": "number",
+                              "minimum": 0,
+                              "maximum": 1
                             }
                           }
                         },
@@ -5711,6 +5964,20 @@
                                       "w_max": {
                                         "type": "number",
                                         "minimum": 0
+                                      },
+                                      "spike_cost": {
+                                        "type": "number",
+                                        "minimum": 0
+                                      },
+                                      "fires_least": {
+                                        "type": "number",
+                                        "minimum": 0,
+                                        "maximum": 1
+                                      },
+                                      "fires_most": {
+                                        "type": "number",
+                                        "minimum": 0,
+                                        "maximum": 1
                                       }
                                     }
                                   },

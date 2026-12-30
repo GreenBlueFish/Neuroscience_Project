@@ -39,8 +39,22 @@ def mixed():
                                               pattern="pulse", synapse=synapse)])
 
 
+def learns(model):
+    """STDP with a cost on three wires, one of them inhibitory, and adaptive thresholds."""
+    data = pair(model)
+    rule = {"rule": "stdp", "a_plus": 0.02, "a_minus": 0.021, "tau_plus": 20, "tau_minus": 15, "w_max": 400,
+            "spike_cost": 0.002}
+    for w in data["wires"]:
+        if w["from"].startswith("L5"):
+            w["learning"] = rule | {"w_max": 3000} if w["id"] == "back" else rule
+    for p in data["populations"]:
+        p["adaptive_threshold"] = {"step": 1.5, "tau": 200}
+    return data
+
+
 @pytest.mark.parametrize("name, data", [("lif", pair()), ("izhikevich", pair("izhikevich")), ("mixed", mixed()),
-                                        ("calm", pair(full_n=300, calm=True))])
+                                        ("calm", pair(full_n=300, calm=True)),
+                                        ("learns", learns("lif")), ("learns-iz", learns("izhikevich"))])
 def test_every_spike_in_the_first_100_ms(name, data, tmp_path):
     net = run(data)
     export_brian2(net, tmp_path / name, MS)
@@ -58,3 +72,19 @@ def test_every_spike_in_the_first_100_ms(name, data, tmp_path):
         total += len(ours)
         print(path, len(ours), "spikes,", (ours[:, 1] != other[:, 1]).sum(), "one step apart")
     assert total > 50
+    exact = all((np.rint(t / net.h) == theirs[path + "/steps"][np.lexsort((theirs[path + "/cells"], theirs[path + "/steps"]))]).all()
+                for path, (t, _) in net.spikes.items())
+    changed = 0
+    for k, w in enumerate(json.loads(str(np.load(tmp_path / f"{name}.npz")["about"]))["wires"]):
+        if w["learning"]:
+            view = net[w["path"]]
+            # Brian2 still counts what arrives at the very end, which colengine does in the next step.
+            sent = set(zip(*(x.tolist() for x in net._core.spikes_since(w["source"], 0))))
+            in_time = [(MS * 10 - d, i) not in sent for (i, _), d in zip(view.pairs.tolist(), np.rint(view.delay * 10).astype(int))]
+            ours, other, first = view.weight[in_time], theirs[f"w/{k}/weight"][in_time], view.first_weight[in_time]
+            assert np.mean(in_time) > 0.9
+            print(w["path"], "largest difference in weight", np.abs(ours - other).max(), "pA. Largest change", np.abs(ours - first).max())
+            # A spike that is one step apart changes what is learned from it a little.
+            assert np.allclose(ours, other, rtol=1e-9 if exact else 0.01, atol=1e-9 if exact else 1)
+            changed += np.abs(ours - first).max() > 5
+    assert changed or "learns" not in name

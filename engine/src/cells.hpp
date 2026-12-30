@@ -36,6 +36,9 @@ struct Model {
     virtual bool linear() const { return false; }
     virtual void line(std::size_t, double*, double*, double*) {}
     virtual const Row* refractory() const { return nullptr; }
+    // Which setting is the threshold that can be raised, or -1.
+    virtual int threshold() const { return -1; }
+    virtual void set_threshold(const Row& to) { settings[threshold()] = to; }
 };
 
 // A numerical method. It moves every cell forward by one full step.
@@ -69,6 +72,8 @@ struct Cells {
     std::vector<char> spiked;
     std::vector<char> made;             // cells told to fire in the next step, or empty
     bool has_extra = false;
+    Row raised, raise_by, raise_fade;   // the adaptive threshold: how far up each cell's is, in mV
+    Row threshold, threshold_now;       // without that, and with it
 
     int variables() const { return model->variables; }
     int rows() const { return variables() + pieces; }
@@ -186,6 +191,36 @@ struct Cells {
         }
     }
 
+    // Fades the adaptive threshold. The model then sees the threshold it adds up to.
+    void move_threshold() {
+        if (raised.empty()) return;
+        for (std::size_t c = 0; c < n; ++c) {
+            raised[c] *= raise_fade[c];
+            threshold_now[c] = threshold[c] + raised[c];
+        }
+        model->set_threshold(threshold_now);
+    }
+
+    // With no rows, the threshold no longer adapts. `fade` is what is left after one step.
+    void adapt(Row by, Row fade) {
+        if (raised.empty() && by.empty()) return;
+        if (raised.empty()) {
+            threshold = model->settings[model->threshold()];
+            raised.assign(n, 0);
+        }
+        raise_by = std::move(by); raise_fade = std::move(fade);
+        if (raise_by.empty()) { model->set_threshold(threshold); raised.clear(); }
+        threshold_now.resize(n);
+    }
+
+    // The settings were replaced, so the threshold among them is the one without the raise.
+    void new_threshold() { if (!raised.empty()) threshold = model->settings[model->threshold()]; }
+
+    void make_fire(u64 cell) {
+        if (made.empty()) made.assign(n, 0);
+        made.at(cell) = 1;
+    }
+
     // Part four: find spikes, reset those cells and start their refractory period.
     void find_spikes(std::vector<u32>& out) {
         const std::size_t before = out.size();
@@ -199,6 +234,7 @@ struct Cells {
             if (hold[c]) { --hold[c]; spiked[c] = 0; }
             if (!spiked[c]) continue;
             out.push_back(u32(c));
+            if (!raised.empty()) raised[c] += raise_by[c];
             if (wait) hold[c] = int(std::floor((*wait)[c] / h + 0.5));
         }
         if (out.size() > before) model->reset(n, y.data(), spiked.data());

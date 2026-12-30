@@ -49,13 +49,9 @@ def test_1_1_a_broken_chip():
         run(chip(pop("a"), wires=[wire(stop="ghost", p=1)]))
 
 
-@pytest.mark.parametrize("change, words", [
-    ({"learning": {"rule": "stdp", "a_plus": 1, "a_minus": 1, "tau_plus": 1, "tau_minus": 1, "w_max": 1}}, "stage 7"),
-    ({"short_term": {"rule": "depress_facilitate", "U": 1, "tau_recover": 1, "tau_facilitate": 1}}, "stage 7"),
-    ({"chips": {"rule": "all"}}, "stage 6")])
-def test_1_2_later_stages_are_named(change, words):
-    with pytest.raises(NotImplementedError, match=f"w: .*{words}"):
-        run(chip(pop("a"), pop("b"), wires=[wire(p=1, **change)]))
+def test_1_2_later_stages_are_named():
+    with pytest.raises(NotImplementedError, match="w: .*stage 9"):
+        run(chip(pop("a"), pop("b"), wires=[wire(p=1, chips={"rule": "all"})]))
 
 
 def test_1_2_a_solver_that_is_not_built():
@@ -352,7 +348,7 @@ def test_wide_targets_give_the_same_network():
     def build(wide):
         core = _engine.Engine(0.1)
         s, v = _engine.Spread(1, 0, 0, 9, False), [np.full(5, x) for x in (250.0, 10, -65, -50, -65, 2)]
-        core.add_population(5, "lif", 1, 5, v, [], 0)
+        core.add_population(5, "lif", 1, 5, 3, v, [], 0)
         channel = core.channel(0, 0, False, 0.5)
         core.add_wire("random", 7, 0.5, 0, (0, 5, 0, 5), False, 1, 8, s, 9, s, [(0, 0, 5, 0)],
                       [(5, 0, 0, channel)], wide, -1)

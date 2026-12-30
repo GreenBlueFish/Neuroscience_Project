@@ -2,6 +2,7 @@
 #include <pybind11/numpy.h>
 #include <pybind11/pybind11.h>
 #include <pybind11/stl.h>
+#include "learning/all.hpp"
 #include "models/all.hpp"
 #include "network.hpp"
 #include "solvers/all.hpp"
@@ -17,8 +18,10 @@ template <class T> py::array_t<T> arr(const std::vector<T>& v) { return py::arra
 struct PythonModel : Model {
     py::object self;
     int waits;                          // which setting is the refractory time, or -1
+    int moves;                          // and which is the threshold that can be raised, or -1
 
-    PythonModel(py::object object, int count, int refractory) : self(std::move(object)), waits(refractory) {
+    PythonModel(py::object object, int count, int refractory, int threshold)
+        : self(std::move(object)), waits(refractory), moves(threshold) {
         variables = count;
     }
     ~PythonModel() override { py::gil_scoped_acquire gil; self = py::object(); }
@@ -60,6 +63,47 @@ struct PythonModel : Model {
              variables * (variables + 1) * n, out);
     }
     const Row* refractory() const override { return waits < 0 ? nullptr : &settings[waits]; }
+    int threshold() const override { return moves; }
+    void set_threshold(const Row& to) override {
+        Model::set_threshold(to);
+        py::gil_scoped_acquire gil;
+        self.attr("_set_threshold")(arr(to));
+    }
+};
+
+// A learning rule written in Python. Every row it sees is a NumPy array.
+struct PythonRule : Rule {
+    py::object self;
+    explicit PythonRule(py::object object) : self(std::move(object)) {}
+    ~PythonRule() override { py::gil_scoped_acquire gil; self = py::object(); }
+
+    static py::list rows(const std::vector<double*>& from, std::size_t n) {
+        py::list out;
+        for (double* row : from) out.append(py::array_t<double>(n, row));
+        return out;
+    }
+    static void copy(py::handle from, std::size_t n, double* to) {
+        auto a = Array<double>::ensure(from);
+        if (!a || std::size_t(a.size()) != n) throw std::invalid_argument("a learning rule gave back the wrong shape");
+        std::copy(a.data(), a.data() + n, to);
+    }
+    // Gives the rule what is in the batch, and takes back the weights and the memories it may change.
+    template <class... More> void call(const char* name, Batch& b, bool of_cells, More... more) {
+        py::gil_scoped_acquire gil;
+        if (!py::hasattr(self.attr("rule"), name)) return;
+        auto row = [&](const double* from) -> py::object {
+            return from ? py::object(py::array_t<double>(b.n, from)) : py::object(py::none());
+        };
+        py::tuple out = self.attr("_ask")(name, row(b.w), row(b.x), row(b.y), rows(b.notes, b.n), rows(b.cell, b.n), more...);
+        if (b.w) copy(out[0], b.n, b.w);
+        auto& changed = of_cells ? b.cell : b.notes;
+        py::list back = out[1];
+        for (std::size_t k = 0; k < changed.size(); ++k) copy(back[k], b.n, changed[k]);
+    }
+    void arrives(Batch& b) override { call("arrives", b, false); }
+    void fires(Batch& b) override { call("fires", b, false); }
+    void cell_fired(Batch& b) override { call("cell_fired", b, true); }
+    void signal(const std::string& name, double value, Batch& b) override { call("signal", b, false, name, value); }
 };
 
 struct Engine {
@@ -70,13 +114,13 @@ struct Engine {
     Wire& wire(int w) { return net.wires.at(w); }
     Input& input(int i) { return net.inputs.at(i); }
 
-    int add_population(std::size_t n, py::object model, int variables, int refractory,
+    int add_population(std::size_t n, py::object model, int variables, int refractory, int threshold,
                        std::vector<Array<double>> settings, std::vector<Array<double>> dendrite, int pieces) {
         auto c = std::make_unique<Cells>();
         c->n = n;
         c->pieces = pieces;
         if (py::isinstance<py::str>(model)) c->model = models().at(model.cast<std::string>())();
-        else c->model = std::make_unique<PythonModel>(model, variables, refractory);
+        else c->model = std::make_unique<PythonModel>(model, variables, refractory, threshold);
         for (auto& row : settings) c->model->settings.push_back(vec(row));
         Row* rows[] = {&c->leak, &c->capacitance, &c->link_soma, &c->link, &c->rest};
         for (std::size_t k = 0; k < dendrite.size(); ++k) *rows[k] = vec(dendrite[k]);
@@ -104,13 +148,55 @@ struct Engine {
         out.sort(std::move(s.source), std::move(s.target), std::move(w), std::move(d), e.n_from,
                  wide || e.n_to > 0xFFFFFFFFull);
         if (at < 0) { net.wires.push_back(std::move(out)); return; }
+        out.short_term = std::move(wire(at).short_term);
+        if (out.short_term.on()) out.travelling = std::move(wire(at).travelling);
         wire(at) = std::move(out);
         net.rebuild_travelling(wire(at), reach);
     }
 
+    // Makes a wire learn by this rule, or changes the rule of one that does. What it learned stays.
+    void teach(int w, py::object rule, std::vector<double> settings, std::array<double, 3> given,
+               std::vector<double> notes, std::vector<double> cell, bool on) {
+        Wire& x = wire(w);
+        std::unique_ptr<Rule> made;
+        if (py::isinstance<py::str>(rule)) {
+            made = rules().at(rule.cast<std::string>())();
+            made->settings = settings;
+            made->prepare();
+        } else {
+            made = std::make_unique<PythonRule>(rule);
+            made->tau_x = given[0]; made->tau_y = given[1]; made->w_max = given[2];
+            made->notes = notes; made->cell = cell;
+        }
+        const bool fresh = !x.learning;
+        if (fresh) x.learning = std::make_unique<Learning>();
+        x.learning->on = on;
+        x.learning->use(std::move(made), x.weight, net.h, net.now);
+        if (!fresh) return;
+        u64 cells = x.landings.empty() ? 0 : x.landings.back().end;
+        x.learning->start(x.weight, cells, [&](u64 k) { return x.target(k); }, net.now);
+    }
+    Learning& learning(int w) {
+        if (!wire(w).learning) throw std::invalid_argument("this wire does not learn");
+        return *wire(w).learning;
+    }
+
+    void set_pattern(int i, u64 key, long long begin, long long every, std::vector<std::vector<u64>> sets,
+                     std::vector<long long> when, bool shuffle, bool at_once, double hit, long long width,
+                     double stray_in, double stray_out, long long stray_width) {
+        Pattern& p = net.patterns.at(i);
+        p.key = key; p.begin = begin; p.every = every; p.sets = std::move(sets); p.when = std::move(when);
+        p.shuffle = shuffle; p.at_once = at_once; p.hit = hit; p.width = width;
+        p.stray_in = stray_in; p.stray_out = stray_out; p.stray_width = stray_width;
+        p.changed();
+    }
+
     void set_wire(int w, py::object weight, py::object delay) {
         Wire& out = wire(w);
-        if (!weight.is_none()) out.weight = vec(weight.cast<Array<double>>());
+        if (!weight.is_none()) {
+            out.weight = vec(weight.cast<Array<double>>());
+            if (out.learning) out.learning->hold(out.weight);
+        }
         if (!delay.is_none()) {
             const u32 reach = out.longest();
             std::vector<u64> source(out.weight.size()), target(out.weight.size());
@@ -119,6 +205,9 @@ struct Engine {
             for (u64 k = 0; k < target.size(); ++k) target[k] = out.target(k);
             out.sort(std::move(source), std::move(target), out.weight, vec(delay.cast<Array<u32>>()),
                      out.start.size() - 1, !out.target64.empty());
+            if (auto& learning = out.learning) {        // the connections are in a new order
+                learning->start(out.weight, learning->in_start.size() - 1, [&](u64 k) { return out.target(k); }, net.now);
+            }
             net.rebuild_travelling(out, reach);
         }
     }
@@ -143,6 +232,7 @@ PYBIND11_MODULE(_engine, m) {
         return arr(out);
     });
     m.def("solvers", [] { std::vector<std::string> out; for (auto& s : solvers()) out.push_back(s.first); return out; });
+    m.def("rules", [] { std::vector<std::string> out; for (auto& s : rules()) out.push_back(s.first); return out; });
     m.def("models", [] { std::vector<std::string> out; for (auto& s : models()) out.push_back(s.first); return out; });
 
     py::class_<Spread>(m, "Spread").def(py::init([](double mean, double sd, double low, double high, bool above) {
@@ -160,15 +250,69 @@ PYBIND11_MODULE(_engine, m) {
         .def("largest_step", [](Engine& e, int p) { return e.cells(p).solver->largest_step(e.cells(p)); })
         .def("add_wire", &Engine::add_wire, py::call_guard<py::gil_scoped_release>())
         .def("add_input", &Engine::add_input)
+        .def("teach", &Engine::teach)
+        .def("stop_learning", [](Engine& e, int w) { e.wire(w).learning.reset(); })
+        .def("learning_on", [](Engine& e, bool on) {
+            for (Wire& wire : e.net.wires) if (wire.learning) wire.learning->on = on;
+        })
+        .def("first_weights", [](Engine& e, int w) { return arr(e.learning(w).first); })
+        .def("set_first_weights", [](Engine& e, int w, Array<float> first) {
+            if (std::size_t(first.size()) != e.wire(w).weight.size()) throw std::invalid_argument("wrong size");
+            e.learning(w).first = vec(first);
+        })
+        .def("signal", [](Engine& e, const std::string& name, double value) {
+            for (Wire& wire : e.net.wires) if (wire.learning) wire.learning->signal(wire.weight, name, value, e.net.now);
+        })
+        .def("spread_of", [](Engine& e, int w) {        // mean, then the lower and upper quarter
+            py::gil_scoped_release release;
+            Row all = e.wire(w).weight;
+            std::array<double, 3> out{0, 0, 0};
+            if (all.empty()) return out;
+            out[0] = std::accumulate(all.begin(), all.end(), 0.0) / double(all.size());
+            for (int k : {1, 2}) {
+                auto place = all.begin() + (k == 1 ? all.size() / 4 : all.size() - 1 - all.size() / 4);
+                std::nth_element(all.begin(), place, all.end());
+                out[k] = *place;
+            }
+            return out;
+        })
+        .def("counts_of", [](Engine& e, int w, double top, std::size_t bins) {     // now and at the start
+            std::vector<long long> now(bins, 0), first(bins, 0);
+            Wire& x = e.wire(w);
+            auto place = [&](double v) { return std::min(bins - 1, std::size_t(std::max(0.0, v / top) * double(bins))); };
+            for (double v : x.weight) ++now[place(v)];
+            if (x.learning) for (float v : x.learning->first) ++first[place(v)];
+            return py::make_tuple(arr(now), arr(first));
+        })
+        .def("short_term", [](Engine& e, int w, double U, double recover, double build_up) {    // times in ms
+            Wire& x = e.wire(w);
+            x.short_term.use(U, recover / e.net.h, build_up / e.net.h, x.start.size() - 1);
+        })
+        .def("adapt", [](Engine& e, int p, Array<double> by, Array<double> tau) {
+            Row fade = vec(tau);
+            for (double& x : fade) x = std::exp(-e.net.h / x);
+            e.cells(p).adapt(vec(by), fade);
+        })
+        .def("raised", [](Engine& e, int p) { return arr(e.cells(p).raised); })
+        .def("add_pattern", [](Engine& e, std::vector<std::array<u64, 3>> pieces, u64 cells) {
+            Pattern p;
+            for (auto& x : pieces) p.pieces.push_back({int(x[0]), x[1], x[2]});
+            p.cells = cells;
+            e.net.patterns.push_back(std::move(p));
+            return e.net.patterns.size() - 1;
+        })
+        .def("set_pattern", &Engine::set_pattern)
+        .def("round", [](Engine& e, int i, long long r) {       // which pattern, then the steps and the cells
+            auto round = e.net.patterns.at(i).round(r);
+            return py::make_tuple(round.set, arr(round.step), arr(round.cell));
+        })
         .def("add_probe", [](Engine& e, int p, u64 cell) {
             e.net.probes.push_back({p, cell, {}, e.net.now});
             return e.net.probes.size() - 1;
         })
         .def("remove_probe", [](Engine& e, int i) { e.net.probes.at(i) = {-1, 0, {}, 0}; })
         .def("fire", [](Engine& e, int p, std::vector<u64> cells) {
-            Cells& c = e.cells(p);
-            if (c.made.empty()) c.made.assign(c.n, 0);
-            for (u64 cell : cells) c.made.at(cell) = 1;
+            for (u64 cell : cells) e.cells(p).make_fire(cell);
         })
         .def("stop_fire", [](Engine& e, int p) { e.cells(p).made.clear(); })
         .def("forget", [](Engine& e, long long until, long long oldest) { e.net.forget(until, oldest); })
@@ -232,6 +376,7 @@ PYBIND11_MODULE(_engine, m) {
             Row* into[] = {&c.leak, &c.capacitance, &c.link_soma, &c.link, &c.rest};
             for (std::size_t k = 0; k < rows.size(); ++k) c.model->settings[k] = vec(rows[k]);
             for (std::size_t k = 0; k < dendrite.size(); ++k) *into[k] = vec(dendrite[k]);
+            c.new_threshold();
             c.refresh();
         })
         .def("wire", [](Engine& e, int w) {
