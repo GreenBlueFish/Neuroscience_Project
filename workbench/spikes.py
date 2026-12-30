@@ -1,9 +1,10 @@
-"""The spike chart: a dot for every spike or a line for the rate of each group, and probe voltages.
+"""The spike chart: a dot for every spike or a line for the rate of each group, probe voltages, and weights.
 
 It has a marker for looking back in time. What each chart shows is decided in charts.py.
 """
 
 import math
+from bisect import bisect_left
 
 import numpy as np
 from PySide6.QtCore import QPoint, QPointF, QRectF, Qt, Signal
@@ -148,7 +149,7 @@ class SpikeChart(QWidget):
     def spike_at(self, spot):
         """(group, cell, moment) of the spike nearest to a point, or None."""
         path, top, high = self.row_at(spot)
-        if path and path not in self.live.probed and spot.x() >= LEFT and not self.rates:
+        if path in self.live.places.parts and spot.x() >= LEFT and not self.rates:
             [(group, low, up)] = self.live.places.parts[path]
             if up > low:
                 near = 6 / max(self.width() - LEFT - RIGHT, 1) * self.span
@@ -187,14 +188,14 @@ class SpikeChart(QWidget):
         box.selectAll(), box.show(), box.setFocus()
 
     def bands(self):
-        """(name, top, height) for each row: the groups, and the probes below them.
+        """(name, top, height) for each row: the groups, and the probes and watched wires below them.
 
-        A row whose group or probe is not in the network now is left out until it is back.
+        A row whose group, probe or wire is not in the network now is left out until it is back.
         """
         if not self.live:
             return []
         groups = [row for row in self.rows if row in self.live.places.parts]
-        probes = [row for row in self.rows if row in self.live.probed]
+        probes = [row for row in self.rows if row in self.live.probed or row in self.live.watched]
         room = max(self.height() - FOOT, 1)
         low = (min(64 * len(probes), room / 2) if groups else room) if probes else 0        # what the probes get
         out, top = [], -self.scroll.value()
@@ -241,7 +242,7 @@ class SpikeChart(QWidget):
         rows = [(i, *row) for i, row in enumerate(rows) if row[1] < foot and row[1] + row[2] > 0]     # those in sight
         painter.setClipRect(QRectF(0, 0, self.width(), foot))
         for i, name, top, high in rows:
-            if i % 2 and name not in self.live.probed:
+            if i % 2 and name in self.live.places.parts:
                 painter.fillRect(QRectF(0, top, self.width(), high), t.color("band"))
         painter.setClipping(False)
         for time in ticks(start, end, max(wide // 90, 2)):
@@ -256,17 +257,18 @@ class SpikeChart(QWidget):
             painter.setFont(font)
             painter.setPen(t.color("accent" if name in self.marked else "ink"))
             words = painter.fontMetrics().elidedText(self.label(name), Qt.TextElideMode.ElideLeft, LEFT - 18)
-            probe = name in self.live.probed
+            probe = name not in self.live.places.parts
             side = Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight
             painter.drawText(QRectF(8, top - 8 * probe, LEFT - 16, high), side, words)
-            if probe:                                       # and under its name, the cell it listens to
+            if probe:                                       # and under its name, what it shows
                 font.setPixelSize(10)
                 painter.setFont(font)
                 painter.setPen(t.color("faded"))
-                words = "cell {1} of {0}".format(*self.live.probe_at[name])
+                watched = name not in self.live.probed
+                words = "its weights" if watched else "cell {1} of {0}".format(*self.live.probe_at[name])
                 words = painter.fontMetrics().elidedText(words, Qt.TextElideMode.ElideMiddle, LEFT - 12)
                 painter.drawText(QRectF(4, top + 7, LEFT - 12, high), side, words)
-                self._voltage(painter, name, top, high, start, end)
+                (self._weights if watched else self._voltage)(painter, name, top, high, start, end)
                 continue
             [(group, low, up)] = self.live.places.parts[name]
             color = color_of(self.live.places.kind[name], t, self.tints.get(name))
@@ -322,6 +324,33 @@ class SpikeChart(QWidget):
         for time in self.live.history.get(group, max(start, began), end, cell, cell + 1)[0].tolist():
             x = LEFT + (time - start) / self.span * wide
             painter.drawLine(QPointF(x, top + 2), QPointF(x, top + high - 4 - 0.55 * room))
+        painter.restore()
+
+    def _weights(self, painter, name, top, high, start, end):
+        """The mean weight of a wire as a line, in a band that holds the middle half of its weights."""
+        t, wide = self.theme, self.width() - LEFT - RIGHT
+        painter.setPen(QPen(t.color("rule"), 1))
+        painter.drawLine(QPointF(0, top), QPointF(self.width(), top))
+        rows = self.live.runner.weights.rows.get(name) or [(0.0, 0.0, 0.0, 0.0)]
+        a = max(0, bisect_left(rows, (start,)) - 1)
+        rows = rows[a:bisect_left(rows, (end,)) + 1]
+        rows = np.array(rows[::max(1, len(rows) // (2 * max(wide, 1)))]).reshape(-1, 4)
+        if not len(rows) or not rows.any():
+            return
+        most = max(float(rows[:, 1:].max()), 1e-9)              # it starts at 0, so that growing looks like growing
+        xs = (LEFT + (rows[:, 0] - start) / self.span * wide).tolist()
+        ys = (top + high - 4 - rows[:, 1:] / most * (high - 8)).T.tolist()
+        painter.setPen(t.color("faded"))
+        painter.drawText(QRectF(LEFT + wide + 9, top + 2, RIGHT - 10, 16), Qt.AlignmentFlag.AlignLeft, f"{most:,.4g} pA")
+        painter.drawText(QRectF(LEFT + wide + 9, top + high - 17, RIGHT - 10, 16), Qt.AlignmentFlag.AlignLeft, "0 pA")
+        painter.save()
+        painter.setClipRect(QRectF(LEFT, top, wide, high), Qt.ClipOperation.IntersectClip)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(t.color("accent", 60))
+        painter.drawPolygon(QPolygonF([QPointF(*p) for p in [*zip(xs, ys[1]), *zip(xs[::-1], ys[2][::-1])]]))
+        painter.setPen(QPen(t.color("accent"), 1.8))
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.drawPolyline(QPolygonF([QPointF(x, y) for x, y in zip(xs, ys[0])]))
         painter.restore()
 
     def _dots(self, painter, group, low, up, top, high, start, end, color):

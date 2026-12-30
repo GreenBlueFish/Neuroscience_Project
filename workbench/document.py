@@ -62,6 +62,8 @@ CELL_NAMES = {"pyramidal": "exc", "stellate": "exc", "inhibitory": "inh"}
 DEVICES = {
     "background": {"rate": 8, "inputs": 1000},
     "stimulator": {"pattern": "current", "start": 5, "length": 100, "size": 450},
+    "patterns": {"play": {"kind": "patterns", "count": 2, "cells": 30, "shared": 0.5, "missing": 0.2, "wrong": 0.03,
+                          "spread": 10, "every": 100}},
     "recorder": {"on": [], "what": "spikes"},
     "probe": {"cell": 0},
 }
@@ -259,6 +261,15 @@ class Document:
         """{path of a column: is it calmed}, for every column in the drawing. "" is the drawing itself."""
         return {node.path: node.calm is True for node in self.network.nodes
                 if any(p.layer != V.THALAMUS for p in node.populations.values())}
+
+    def learns(self):
+        """Does any wire learn, also inside the columns drawn as boxes?"""
+        return bool(self.network.nodes) and any(w.get("learning", "none") != "none" for w in self.network.wires)
+
+    @property
+    def weights_file(self):
+        """Where learned weights are saved, beside the drawing."""
+        return self.path.with_name(f"{self.name}.weights.npz")
 
     def set_calm(self, on):
         """Calm every column in the drawing, or none."""
@@ -483,7 +494,7 @@ class Document:
         if part.group == "cell":
             return "both"
         if part.group == "device":
-            return "start" if part.kind in ("background", "stimulator") else "watch"
+            return "start" if part.kind in ("background", "stimulator", "patterns") else "watch"
         if part.group == "pin":             # seen from inside the column
             return "start" if part.kind == "in" else "stop"
         way = next((p[2] for p in part.pins if p[0] == pin), "")
@@ -507,6 +518,8 @@ class Document:
             self.settle()
             if stop == "watch":
                 key = self._watch(one, two)
+            elif one.kind == "patterns":
+                key = self._play(one, two)
             elif one.group == "pin" and two.group == "pin":
                 raise Refused("A pin cannot go straight to another pin of the same column.")
             elif one.group == "pin":
@@ -531,6 +544,13 @@ class Document:
             if one.key not in on:
                 self.set(("chip", "devices", i, "on"), [*on, one.key])
         return f"{one.key}>{two.id}"
+
+    def _play(self, one, two):
+        """Let a Patterns part make these cells fire. It has one group, so a second line moves the first."""
+        if two.group != "cell":
+            raise Refused("Patterns make the cells of one group fire, so connect them to a group.")
+        self.set(("chip", "devices", self.find(one.id)[1], "on"), two.key)
+        return f"{one.id}>{two.key}"
 
     def _land(self, one, ref, pin, site):
         _, i, item = self.find(one.id)

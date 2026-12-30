@@ -1,16 +1,17 @@
 """The list of what was done in a run, as it is saved in the layout file and in checkpoints.
 
-It holds the drawing as the run began, then every pulse, every change and every value given to
-one cell, each with its time in ms. No window code.
+It holds the drawing as the run began, then every pulse, every change, every value given to
+one cell and every use of the Learning switch, each with its time in ms. No window code.
 """
 
 import copy
 import hashlib
 import json
+from pathlib import Path
 
 from colfile import flatten
 
-from .runner import Event
+from .runner import Event, sign_of
 
 
 def difference(old, new, path=()):
@@ -57,6 +58,8 @@ def to_file(log):
             item["pulse"] = dict(zip(("group", "spikes", "every", "share"), e.data))
         elif e.kind == "cell":
             item["cell"] = dict(zip(("group", "cell", "set"), e.data))
+        elif e.kind == "learning":
+            item["learning"] = e.data[0]
         else:
             changes = difference(chip, e.chip)
             chip = e.chip
@@ -65,7 +68,30 @@ def to_file(log):
             else:
                 item["change"] = changes
         out.append(item)
-    return {"chip": log.chip, "mark": mark(log.flat), "events": out}
+    run = {"chip": log.chip, "mark": mark(log.flat), "events": out}
+    if log.weights:
+        run["weights"] = {"file": Path(log.weights[0]).name, "sign": log.weights[1]}
+    if not log.exact:
+        run["exact"] = False
+    return run
+
+
+def weights_of(run, path):
+    """(the saved weights a run began with, or None, and words about why it cannot be exact, or "").
+
+    A weights file is only looked for beside the drawing, whatever the list says.
+    """
+    if run.get("exact") is False:
+        why = "it went on from an earlier moment after learning"
+    else:
+        why = ""
+    saved = run.get("weights")
+    if not isinstance(saved, dict) or not isinstance(saved.get("file"), str):
+        return None, why
+    file = Path(path).with_name(Path(saved["file"].replace("\\", "/")).name)
+    if not file.is_file():
+        return None, "the saved weights it began with are gone"
+    return file, why or ("" if sign_of(file) == saved.get("sign") else "the saved weights it began with were replaced since")
 
 
 def from_file(run, path):
@@ -91,6 +117,8 @@ def from_file(run, path):
             elif "cell" in item:
                 c = item["cell"]
                 events.append(Event(step, "cell", (c["group"], int(c["cell"]), dict(c["set"]))))
+            elif "learning" in item:
+                events.append(Event(step, "learning", (bool(item["learning"]),)))
             elif "change" in item:
                 here = apply(here, item["change"])
                 now = flatten(str(path), here)

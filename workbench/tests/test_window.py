@@ -1168,7 +1168,7 @@ def test_opening_never_runs_code(window, folder, tmp_path, monkeypatch):
     assert not (tmp_path / "ran").exists()
 
 
-@pytest.mark.parametrize("seed, name", enumerate(["pair", "pd14", "two-areas", "split-layers", "blank"] * int(os.environ.get("MONKEYS", 2))))
+@pytest.mark.parametrize("seed, name", enumerate(["pair", "pd14", "two-areas", "split-layers", "learn-4-patterns", "blank"] * int(os.environ.get("MONKEYS", 2))))
 def test_a_monkey_at_the_mouse(window, hand, folder, seed, name, monkeypatch):
     """Hundreds of random clicks, drags and keys. Nothing breaks, and undo still gives everything back."""
     monkeypatch.setattr("workbench.canvas.QMenu.exec", lambda *a: None)
@@ -1177,7 +1177,7 @@ def test_a_monkey_at_the_mouse(window, hand, folder, seed, name, monkeypatch):
     window.ask_split = lambda layer: window.split(layer, f"{layer}a, {layer}b", "1, 2")
     settle(window)
     c, start = window.canvas, json.dumps(window.document.state)
-    kinds = "pyramidal stellate pv sst vip inhibitory relay_first reticular background stimulator recorder probe".split()
+    kinds = "pyramidal stellate pv sst vip inhibitory relay_first reticular background stimulator patterns recorder probe".split()
 
     def somewhere():
         parts = list(c.drawn.values())

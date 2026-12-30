@@ -16,11 +16,18 @@ struct Fading {
     Row value;
     std::vector<long long> seen;
     double tau = 0;                     // in steps. 0 is never
+    Row left;                           // what is left after so many steps, because this is looked up a lot
 
+    void fade_with(double steps) {
+        tau = steps;
+        left.resize(tau > 0 ? 4096 : 0);
+        for (std::size_t d = 0; d < left.size(); ++d) left[d] = std::exp(-double(d) / tau);
+    }
     void start(std::size_t n, long long now) { value.assign(n, 0); seen.assign(n, now); }
     double at(u64 k, long long now) const {
-        if (tau <= 0 || value[k] == 0 || seen[k] == now) return value[k];
-        return value[k] * std::exp(double(seen[k] - now) / tau);
+        const u64 gone = u64(now - seen[k]);
+        if (tau <= 0 || gone == 0) return value[k];
+        return value[k] * (gone < left.size() ? left[gone] : std::exp(-double(gone) / tau));
     }
     void set(u64 k, long long now, double to) { value[k] = to; seen[k] = now; }
 };
@@ -60,10 +67,10 @@ struct Learning {
         rule = std::move(new_rule);
         notes.resize(rule->notes.size());
         cell.resize(rule->cell.size());
-        x.tau = rule->tau_x / h;
-        y.tau = rule->tau_y / h;
-        for (std::size_t r = 0; r < notes.size(); ++r) notes[r].tau = rule->notes[r] / h;
-        for (std::size_t r = 0; r < cell.size(); ++r) cell[r].tau = rule->cell[r] / h;
+        x.fade_with(rule->tau_x / h);
+        y.fade_with(rule->tau_y / h);
+        for (std::size_t r = 0; r < notes.size(); ++r) notes[r].fade_with(rule->notes[r] / h);
+        for (std::size_t r = 0; r < cell.size(); ++r) cell[r].fade_with(rule->cell[r] / h);
         if (!same && !in_start.empty()) blank(now);
         hold(weight);
     }

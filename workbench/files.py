@@ -99,6 +99,7 @@ class Files:
         canvas.opened.connect(self.open_box)
         canvas.asked_cells.connect(self.open_cells)
         canvas.asked_split.connect(self.ask_split)
+        canvas.asked_weights.connect(lambda wire: self.charts.watch_weights(page.prefix + wire))
         document.watchers.append(lambda before, p=page: self._changed(p, before))
         page.theirs.clicked.connect(lambda: self.take_theirs(page))
         page.mine.clicked.connect(lambda: self.keep_mine(page))
@@ -154,7 +155,7 @@ class Files:
         if not page:
             return
         self.runbar.sync(page)
-        if self._save(page, closing=True):
+        if self.runbar.keep_weights(page) and self._save(page, closing=True):
             for other in [p for p in self.pages() if p.home is page]:
                 self.tabs.removeTab(self.tabs.indexOf(other))
                 other.deleteLater()
@@ -167,7 +168,7 @@ class Files:
     def closeEvent(self, event):
         for page in self.pages():
             self.runbar.sync(page)
-            if not self._save(page, closing=True):
+            if not self.runbar.keep_weights(page) or not self._save(page, closing=True):
                 self.tabs.setCurrentWidget(page)
                 return event.ignore()
         for page in self.pages():
@@ -185,7 +186,7 @@ class Files:
             act.setEnabled(not act.needs or bool(self.page) and not (inside and name in self.EDITS))
         self.inspector.setEnabled(not inside)
         self.dendrites.setChecked(bool(self.canvas) and self.canvas.dendrites)
-        self.inspector.look_at(self.canvas)
+        self.inspector.look_at(self.canvas, self.page.prefix if self.page else "")
         for page in self.pages():
             if not page.home and page is not self.runbar.home:
                 self.runbar.left(page)

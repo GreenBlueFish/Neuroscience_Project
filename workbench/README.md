@@ -1,7 +1,7 @@
 # workbench
 
-The window where you draw cortical columns, run them and watch them. `docs/stage-3.md` and
-`docs/stage-4.md` say what everything should do and why.
+The window where you draw cortical columns, run them, let them learn and watch them. `docs/stage-3.md`,
+`docs/stage-4.md` and `docs/stage-5.md` say what everything should do and why.
 
 ## Install and start
 
@@ -13,7 +13,7 @@ In the project folder, on Windows:
 ```
 
 On Linux, use `.venv/bin/python`. Leave the file out to start with an empty window. Drawing
-works without the engine. Running needs version 0.2.0 of it or newer, and `engine/README.md` says how
+works without the engine. Running needs version 0.3.0 of it or newer, and `engine/README.md` says how
 to install that.
 
 ## A first drawing
@@ -34,12 +34,30 @@ to install that.
 4. Change the weight of a wire while it runs. Most values are used at once. The others start the run
    over, and the bar at the bottom says why.
 
+## A first network that learns
+
+1. Open `examples/learn-4-patterns.col.json`. Two patterns arrive in a random order, and ten cells listen.
+2. Select the long wire from `inputs` to `out`. Under its settings are the learning rule as a curve, how
+   its weights are spread out, and whether the cells fire often enough to learn.
+3. Right-click that wire and choose **Watch its weights**. Then press **Run**, and drag the speed all the
+   way to the right. At first all ten cells answer every pattern. After about 100,000 ms each answers one.
+4. Switch **Learning on** off. Now nothing changes any more, and you can test what was learned.
+5. **Save weights** keeps them in a file beside the drawing. The arrow beside **Start over** starts from them.
+
+To let a wire of your own learn, select it and set **Learning** to stdp. It needs input with a pattern
+in it, so drag in the **Patterns** part and connect it to a group. The other three `learn-` examples show
+one connection, inputs that fire together, and inputs that fire in order.
+
+Only the latest weights are kept. Looking back in time shows earlier spikes, but the weights stay as
+they are now, and a run can carry on from the last second only.
+
 ## Looking closer
 
 - **Back in time:** drag along the times under the spike chart. Press Run to carry on from there, with
   the values the drawing has now.
 - **Single cells:** double-click a group. Shift and double-click puts a second one beside it. Click a
-  dot to see lines to the cells it connects to. **Gets input from** shows the other direction. Click a
+  dot to see lines to the cells it connects to. Thicker is stronger, and on a wire that learns, blue has
+  grown and red has shrunk since the start. **Gets input from** shows the other direction. Click a
   group's name under the dots to see the lines to that group. Or click a spike to go straight to its
   cell and moment.
 - **Voltages:** double-click a cell to put a probe on it. The square around a dot shows where a probe
@@ -52,6 +70,9 @@ to install that.
 - **Inside a column:** double-click a box during a run.
 - **More, Repeat this run:** does the last run again with every pulse and change at the same time.
 - **More, Export spikes:** writes a NumPy file or a table for programs of your own.
+
+- **Your own models and rules:** **More**, **Models folder** is where the app finds neuron models and
+  learning rules that you wrote in Python. `engine/README.md` shows how to write one.
 
 **More**, **Run settings** holds everything you rarely need, such as how fast a light fades and how
 often the network is saved.
@@ -113,6 +134,8 @@ last. They are the hardest, and nothing else depends on how they work inside.
 | `route.py` | Finds a path for a wire. No window code |
 | `ends.py` | Shares out the spots where wires meet a part. No window code |
 | `checkpoints.py` | Keeps, lists and brings back checkpoints. No window code |
+| `weights.py` | What is known about wires that learn, and how often their cells fire. No window code |
+| `learning_view.py` | The curve, the spread and the advice in the settings of a learning wire |
 | `runner.py` | Runs the engine on a thread of its own, so the window never waits. No window code |
 | `activity.py` | From spikes to brightness, and the settings for watching. No window code |
 | `repeat.py`, `export.py` | The list of what was done in a run, and spikes to a file. No window code |

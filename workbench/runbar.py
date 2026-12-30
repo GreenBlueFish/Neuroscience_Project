@@ -7,19 +7,22 @@ from pathlib import Path
 
 from PySide6.QtCore import QPoint, Qt, QTimer
 from PySide6.QtWidgets import (QAbstractSpinBox, QCheckBox, QComboBox, QDialog, QDoubleSpinBox, QFileDialog, QFormLayout,
-                               QHBoxLayout, QLabel, QLineEdit, QPushButton, QSizePolicy, QSlider, QSpinBox,
+                               QHBoxLayout, QLabel, QLineEdit, QMenu, QMessageBox, QPushButton, QSizePolicy, QSlider, QSpinBox,
                                QToolBar, QToolButton, QToolTip, QVBoxLayout)
 
 from . import export
 from .activity import WATCH, Glow, History, Places, watch
-from .repeat import from_file, to_file
+from .repeat import from_file, to_file, weights_of
 from .runner import Runner
+from .weights import learning_wires, pieces
 
 FRAME = 16                      # ms between pictures
 SLOWEST, FAST = 4, 420          # the slider goes from 10^4 times slower to life at 400, and then to no limit
 CALM = ("Calm stops a small column from firing too much, by connecting the same few cells many times. That also "
         "makes cells fire together more than they should. For results you can trust, leave it off and use a "
         "larger column.")
+LEARNING = ("While this is on, wires with a learning rule change their weights. Switch it off to keep every weight where "
+            "it is, for example to test what was learned.")
 
 
 def speed_words(slower):
@@ -55,6 +58,7 @@ class Live:
         self.places = self.glow = self.flat = None
         self.moment = None              # the earlier moment that is shown, or None for the present
         self.probed, self.probe_at = {}, {}
+        self.watch_list = []            # the wires whose weights are watched over time
         self.version = 0                # of the runner's list, as last saved
         self.history = History()
         self.settle()
@@ -129,6 +133,16 @@ class Live:
     def kind_of(self, group):
         return next((self.places.kind[p] for p, [(g, _, _)] in self.places.parts.items() if g == group), "")
 
+    @property
+    def watched(self):
+        """The watched wires that learn in the network as it is now."""
+        learns = learning_wires(self.flat)
+        return [wire for wire in self.watch_list if pieces(learns, wire)]
+
+    def watch_weights(self, wire, on):
+        self.watch_list = [w for w in self.watch_list if w != wire] + [wire] * on
+        self.runner.watch_weights(self.watch_list)
+
     def voltage(self, ring, moment):
         """The voltages of a cell at an earlier moment, or None when no probe recorded them."""
         [(group, low, _)] = self.places.parts[ring[0]]
@@ -163,7 +177,11 @@ class RunBar(QToolBar):
         self.one = self._button("Step", lambda: self.step(0), "Right arrow. One time step")
         self.long = self._button("Step 1 ms", lambda: self.step(self.get("long_step")), "Shift and right arrow")
         self._arrow(self.long, self.ask_long)
-        self.over = self._button("Start over", self.start_over, "Home. Back to 0 ms, with the same random numbers")
+        self.over = self._button("Start over", self.start_over, "Home. Back to 0 ms, with the same random numbers and "
+                                 "the starting weights")
+        self._arrow(self.over, self.ask_start)
+        self.keep = self._button("Save weights", self.save_weights, "Keep what was learned in a file beside the drawing, "
+                                 "to start from it later")
         self.addSeparator()
         self.kick = self._button("Send pulse", self.pulse, "P. Makes the selected group fire")
         self._arrow(self.kick, self.pulse_settings)
@@ -188,6 +206,9 @@ class RunBar(QToolBar):
         self.words.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         self.words.setMinimumWidth(1)
         self.addWidget(self.words)
+        self.learn = QToolButton(checkable=True, objectName="learn", toolTip=LEARNING)
+        self.learn.clicked.connect(self.flip_learning)
+        self.learn.shown = self.addWidget(self.learn)
         self.calm = QToolButton(checkable=True, objectName="calm")
         self.calm.setToolTip(CALM)
         self.calm.clicked.connect(self.flip_calm)
@@ -203,14 +224,14 @@ class RunBar(QToolBar):
         button = QToolButton(text=words, toolTip=hint)
         button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         button.clicked.connect(lambda: action())
-        self.addWidget(button)
+        button.shown = self.addWidget(button)
         return button
 
     def _arrow(self, button, action):
         arrow = QToolButton(text="\u25be", toolTip="Change this", objectName="arrow")
         arrow.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         arrow.clicked.connect(lambda: action())
-        self.addWidget(arrow)
+        arrow.shown = self.addWidget(arrow)
         button.arrow = arrow
 
     # -- the drawing that is open ----------------------------------------------------------
@@ -295,13 +316,55 @@ class RunBar(QToolBar):
             self.live.runner.step(ready[0], ms, ready[1])
             self._going()
 
-    def start_over(self):
-        if self.live:
-            flat = self.network()
-            if flat:
-                self.live.moment = None
-                self.live.runner.start_over(flat, self.home.document.chip)
-                self._going()
+    def start_over(self, saved=False):
+        """Back to 0 ms, with the starting weights or with the saved ones."""
+        flat = self.network() if self.live or saved else None
+        if flat:
+            self.live.moment = None
+            file = self.home.document.weights_file if saved else None
+            self.live.runner.start_over(flat, self.home.document.chip, file and str(file))
+            self._going()
+
+    # -- learning ------------------------------------------------------------------------------
+
+    def ask_start(self):
+        """Which weights to start over with."""
+        menu, file = QMenu(self), self.home.document.weights_file
+        menu.aboutToHide.connect(menu.deleteLater)
+        menu.addAction("Start over with the starting weights", self.start_over)
+        saved = menu.addAction(f"Start over with the saved weights, {file.name}", lambda: self.start_over(True))
+        saved.setEnabled(file.is_file())
+        menu.popup(self.over.mapToGlobal(QPoint(0, self.over.height())))
+        return menu
+
+    def flip_learning(self, on):
+        if self.page and self.network():
+            self.live.runner.set_learning(on)
+            self.window_.say("Learning is on." if on else "Learning is off, so every weight stays where it is.")
+            self.timer.start()
+
+    def save_weights(self):
+        if self.live and self.live.runner.net:
+            self.live.runner.save_weights(str(self.home.document.weights_file))
+            self.timer.start()
+
+    def keep_weights(self, page):
+        """Before a drawing closes: what to do with learned weights that were not saved. False is to stay."""
+        runner = page.live.runner if page.live else None
+        if not runner or not runner.unsaved:
+            return True
+        runner.pause()
+        answers = QMessageBox.StandardButton
+        answer = QMessageBox.question(self.window_, "Learned weights", f"{page.document.name} has learned weights that are not "
+                                      "saved. Do you want to save them?", answers.Save | answers.Discard | answers.Cancel)
+        if answer == answers.Save:
+            runner.save_weights(str(page.document.weights_file))
+            runner.wait()
+            if runner.error:
+                self.window_.tell("Learned weights", f"They could not be saved: {runner.error}")
+                runner.error = ""
+                return False
+        return answer in (answers.Save, answers.Discard)
 
     def repeat(self):
         """Do the latest run again: the same drawing, and the same pulses and changes at the same times."""
@@ -318,6 +381,7 @@ class RunBar(QToolBar):
             first, chip, events, same = from_file(run, page.document.path)
         except ValueError as error:
             return self.window_.tell("Repeat this run", str(error))
+        saved, why = weights_of(run, page.document.path)
         self.following = True
         try:
             with page.document.step("Repeat this run"):
@@ -326,10 +390,11 @@ class RunBar(QToolBar):
             self.following = False
         if self.network():
             page.live.moment = None
-            page.live.runner.repeat(first, chip, events)
+            page.live.runner.repeat(first, chip, events, weights=saved and str(saved))
             self._going()
             many = f"{len(events)} pulse{'' if len(events) == 1 else 's'} and changes" if events else "nothing done along the way"
-            self.window_.say(f"Repeating the run, with {many}." if same else
+            self.window_.say(f"Repeating the run, but it cannot be exactly the same, because {why}." if why else
+                             f"Repeating the run, with {many}." if same else
                              "Repeating the run, but a column it uses has changed since, so the spikes may differ.")
 
     following = False           # the drawing is changing along with a run that is repeated
@@ -446,6 +511,7 @@ class RunBar(QToolBar):
         self._seen = None if quiet and busy else (live.run, live.time)
         if not (quiet and busy):
             self.window_.cells_tick()
+        self._show_learning(runner)
         self._speak(runner)
         if not busy and not new and not runner._jobs:
             self._still += 1
@@ -458,7 +524,19 @@ class RunBar(QToolBar):
     _still = 0
     _drawn = None               # the network that the charts were last given
 
+    def _show_learning(self, runner):
+        """Keep the settings of a selected learning wire up to date."""
+        view = self.window_.inspector.learning
+        wanted = view.wire if view else None
+        if runner.looked_at != wanted:
+            runner.look_at_wire(wanted)
+        if view:
+            view.show_run(runner)
+
     def _speak(self, runner):
+        if runner.said:
+            self.window_.say(runner.said)
+            runner.said = ""
         if runner.notice:
             reason, runner.notice = runner.notice, ""
             more = "" if runner.playing or runner.building else " Press Run to build it again."
@@ -492,6 +570,13 @@ class RunBar(QToolBar):
                        self.speed, self.calm):
             widget.setEnabled(bool(page))
         self.over.setEnabled(bool(live))
+        learns = bool(page) and self.home.document.learns()
+        for widget in (self.over.arrow, self.keep, self.learn):
+            widget.shown.setVisible(learns)
+        on = not live or live.runner.learning
+        self.learn.setChecked(on)
+        self.learn.setText("Learning on" if on else "Learning off")
+        self.keep.setEnabled(bool(live and live.runner.net))
         runner = live.runner if live else None
         self.run.setText("Cancel" if runner and runner.building else "Pause" if runner and runner.playing else "Run")
         self.long.setText(f"Step {self.get('long_step'):g} ms")
@@ -510,6 +595,10 @@ class RunBar(QToolBar):
             words = "Going back"
         elif live and live.moment is not None:
             words = "Looking back. Run carries on from here"
+            if runner.learned:
+                words = f"Looking back. The weights stay the latest. Run can only carry on from {runner.earliest:,.0f} ms or later" \
+                    if live.moment and live.moment < runner.earliest else \
+                    "Looking back. Run carries on from here, with the latest weights"
         elif runner and runner.repeating:
             words = "Repeating the run"
         elif runner and runner.playing and runner.speed and (not runner.slower or runner.speed > 1.15 * runner.slower):

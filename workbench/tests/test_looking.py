@@ -289,7 +289,7 @@ def test_5_1_every_cell_has_a_dot():
         for wide, high in ((300, 400), (600, 100), (50, 900)):
             columns, rows, size = layout(cells, wide, high)
             assert columns * rows >= cells > columns * (rows - 1) and columns * size <= wide + 1e-6 and rows * size <= high + 1e-6
-    who, count, weight, delay = together(np.array([3, 1, 3]), np.array([10., 5., 30.]), np.array([1., 2., 3.]))
+    who, count, weight, delay, _ = together(np.array([3, 1, 3]), np.array([10., 5., 30.]), np.array([1., 2., 3.]))
     assert who.tolist() == [1, 3] and count.tolist() == [1, 2] and weight.tolist() == [5, 40] and delay.tolist() == [2, 2]
 
 
@@ -318,7 +318,7 @@ def test_5_cells_before_the_first_run(running, hand):
         assert got == want and want
         assert sum(w.canvas.partners.values()) == sum(len(set(e["cells"].tolist())) for e in alone)
         assert set(w.canvas.partners) <= set(w.document.view.lines)
-        who, count, weight, _ = w.cells.partners["L4.exc"]
+        who, count, weight, *_ = w.cells.partners["L4.exc"]
         mine = [e for e in alone if e["population"] == "L4.exc"]
         assert weight.sum() == pytest.approx(sum(e["weight"].sum() for e in mine)) and count.sum() == sum(len(e["cells"]) for e in mine)
     part = w.canvas.part("L4.inh")

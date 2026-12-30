@@ -78,10 +78,10 @@ class Charts:
         return [self.main, *(w.chart for page in self.window_.pages() for w in page.windows)]
 
     def there_is(self):
-        """(where the cells are, the names of the probes), from the run or else from the drawing."""
+        """(where the cells are, the names of the probes and of watched wires), from the run or else the drawing."""
         live, document = self.home.live, self.home.document
         if live and live.places:
-            return live.places, list(live.probed)
+            return live.places, [*live.probed, *live.watched]
         flat = {"groups": [], "populations": [], "devices": []} if document.check()[0] else document.network.flat()
         return Places(flat), [d["path"] for d in flat["devices"] if d["kind"] == "probe"]
 
@@ -101,7 +101,7 @@ class Charts:
             recorded = {p for item in V.items(home.document.chip, "devices") if item.get("kind") == "recorder"
                         for name in (item.get("on") if isinstance(item.get("on"), list) else [item.get("on")])
                         if isinstance(name, str) for p in live.places.under(name)}
-            self.main.rows = [p for p in live.places.order if not recorded or p in recorded] + list(live.probed)
+            self.main.rows = [p for p in live.places.order if not recorded or p in recorded] + [*live.probed, *live.watched]
             self.main.marked = set(self.selected())
         for window in home.windows if page else ():
             window.chart.live = live
@@ -152,6 +152,8 @@ class Charts:
                 if whole:
                     menu.addAction(f"Take out all of {whole}", lambda: self.change(
                         chart, [r for r in chart.rows if not r.startswith(whole + "/")]))
+            if name in self.home.live.watched:
+                menu.addAction("Stop watching its weights", lambda: self.watch_weights(name, False))
             if name in self.home.live.probed and name in self.home.document.names():
                 menu.addAction("Delete this probe", lambda: self.home.document.delete([name]))
         if apart:
@@ -171,6 +173,17 @@ class Charts:
 
     def change(self, chart, rows):
         chart.rows = rows
+        self.refresh()
+
+    def watch_weights(self, wire, on=True):
+        """Show the weights of a learning wire over time, or no longer."""
+        if not self.window_.runbar.network():
+            return
+        self.home.live.watch_weights(wire, on)
+        self.window_.show_spikes()
+        self.window_.runbar._seen = None
+        self.window_.runbar.timer.start()
+        self.window_.say(f"The weights of {wire} are in the chart at the bottom." if on else f"The weights of {wire} are no longer watched.")
         self.refresh()
 
     def name_probe(self, name, text):

@@ -184,6 +184,14 @@ class Engine:
         self._core.signal(name, float(value))
         self._log("", None, {}, lambda: ("signal",) if self.has_learned else (), signal=[name, float(value)])
 
+    def spread(self, wires):
+        """The mean weight of some wires together, and the weights a quarter are below and a quarter above."""
+        return self._core.spread_of([self._plan.wires[path].number for path in wires])
+
+    def counts(self, wires, top, bins=40):
+        """How many of their weights are in each equal step from 0 to `top`, now and at the start."""
+        return self._core.counts_of([self._plan.wires[path].number for path in wires], float(top), bins)
+
     def restart(self, weights=None):
         """Back to the start, with the starting weights, or with those from `save_weights`."""
         saved = self._read_weights(weights) if weights is not None else {}
@@ -422,7 +430,8 @@ class PopulationView:
         """What one cell connects to, or with `incoming`, what connects to it.
 
         A list with one entry for each wire: its name, the population at the other end, and for
-        every synapse the cell there, the weight in pA and the delay in ms.
+        every synapse the cell there, the weight in pA and the delay in ms. A wire that learns also has
+        `first`, the weights at the start.
         """
         plan, core = self._net._plan, self._net._core
         if not 0 <= cell < self.cells:
@@ -435,12 +444,13 @@ class PopulationView:
             start, size = plan.ends[here]
             if not start <= place < start + size:
                 continue
-            cells, weight, delay = (core.incoming if incoming else core.outgoing)(wire.number, place - start)
+            cells, weight, delay, first = (core.incoming if incoming else core.outgoing)(wire.number, place - start)
             if len(cells):
                 group = plan.members[there][0].group
                 out.append({"wire": wire.path, "population": group,
                             "cells": cells.astype(np.int64) + plan.ends[there][0] - plan.ends[group][0],
-                            "weight": weight, "delay": delay * self._net.h})
+                            "weight": weight, "delay": delay * self._net.h} |
+                           ({"first": first.astype(float)} if wire.learns else {}))
         return out
 
     def fire(self, cells=None):
@@ -606,11 +616,11 @@ class WireView:
     @property
     def spread(self):
         """The mean weight, and the weights that a quarter are below and a quarter are above."""
-        return self._net._core.spread_of(self._wire.number)
+        return self._net.spread([self.path])
 
     def counts(self, top, bins=40):
         """How many weights are in each of the equal steps from 0 to `top`, now and at the start."""
-        return self._net._core.counts_of(self._wire.number, float(top), bins)
+        return self._net.counts([self.path], top, bins)
 
     def _sign(self):
         """Different for any two wires that do not connect exactly the same cells."""

@@ -1,5 +1,6 @@
 """The part of the window that looks at single cells and adds probes."""
 
+from time import perf_counter
 
 from .activity import Places
 
@@ -45,6 +46,7 @@ class CellTab:
             self.runbar.timer.start()
 
     _asked = _shown_cells = _cells_of = None
+    _again_at = 0.0             # when to look at the weights of the ringed cell again, while they change
 
     def cells_tick(self):
         """Keep the cells and their connections up to date with the run."""
@@ -63,7 +65,9 @@ class CellTab:
                     self.cells.found(runner.found[1])
                     self._show_partners()
                     self._asked = now
-            if self._asked not in (None, now) and runner.net:       # something changed, so ask again
+            learned = runner.learned and runner.learning and runner.playing and perf_counter() > self._again_at
+            if (self._asked not in (None, now) or learned and self._asked) and runner.net:      # ask again after a change
+                self._again_at = perf_counter() + 0.5
                 self._asked = None
                 runner.partners(live.flat, *ring, self.cells.incoming, self.runbar.home.document.chip)
         if self.panel_shown("cells"):

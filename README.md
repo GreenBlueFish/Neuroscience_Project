@@ -1,6 +1,6 @@
 # Cortical column workbench
 
-Three parts so far:
+Three parts so far. Stage 5 lets networks learn, and runs through all of them:
 
 - **Stage 1, `colfile`:** reads, checks, saves and flattens column files. It is described here.
 - **Stage 2, `colengine`:** runs them one time step at a time. See [engine/README.md](engine/README.md).

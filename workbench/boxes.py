@@ -22,7 +22,11 @@ LABELS = {
     "solver": "Method", "start_voltage": "Start voltage", "site": "Lands on", "p": "Chance, p",
     "from": "From", "to": "To", "self": "To itself", "sub": "Per sublayer", "p_scale": "Scale p by",
     "short_term": "Short-term", "on": "Watches", "what": "Records", "cell": "Cell number", "use": "Made from",
-    "lands": "Lands on", "dir": "Direction", "run": "Running", "ext": "Extra",
+    "play": "Plays", "count": "How many", "every": "One round every", "reliable": "Reliably", "shared": "Cells shared",
+    "missing": "Missing spikes", "wrong": "Wrong spikes", "spread": "Spread over", "takes": "Takes", "seed": "Seed",
+    "spike_cost": "Cost per spike", "fires_least": "Least firing", "fires_most": "Most firing",
+    "a_plus": "Grows by", "a_minus": "Shrinks by", "tau_plus": "Fades, growing", "tau_minus": "Fades, shrinking",
+    "w_max": "Largest weight", "lands": "Lands on", "dir": "Direction", "run": "Running", "ext": "Extra",
 }
 
 

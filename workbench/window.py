@@ -63,6 +63,7 @@ class Window(CellTab, Files, QMainWindow):
         self.inspector.setMinimumWidth(280)
         self.inspector.said.connect(self.say)
         self.inspector.open_column.connect(self.open_box)
+        self.inspector.rebuilt.connect(lambda: self.runbar.timer.start())       # it may show a wire that learns
         self.problems = QListWidget(objectName="problems")
         self.problems.setFrameShape(QFrame.Shape.NoFrame)
         self.problems.setWordWrap(True)
@@ -387,11 +388,11 @@ class Window(CellTab, Files, QMainWindow):
     # -- how it looks ------------------------------------------------------------------------------
 
     def ask_models(self):
-        folder = QFileDialog.getExistingDirectory(self, "The folder with your own neuron models. Their code is run",
+        folder = QFileDialog.getExistingDirectory(self, "The folder with your own neuron models and learning rules. Their code is run",
                                                   self.settings.value("models") or self._folder())
         if folder:
             self.settings.setValue("models", folder)
-            self.say(f"Neuron models now come from {folder}.")
+            self.say(f"Neuron models and learning rules now come from {folder}.")
 
     def _tidy(self):
         if self.document:
@@ -441,8 +442,8 @@ class Window(CellTab, Files, QMainWindow):
         #run {{ font-weight: 600; }}
         #arrow {{ padding: 4px 3px; color: {t.faded}; }}
         #clock {{ color: {t.ink}; font-weight: 600; padding-left: 6px; }}
-        #calm {{ color: {t.faded}; }}
-        QToolBar #calm:checked {{ background: {t.accent}; color: #ffffff; }}
+        #calm, #learn {{ color: {t.faded}; }}
+        QToolBar #calm:checked, QToolBar #learn:checked {{ background: {t.accent}; color: #ffffff; }}
         #why {{ color: {t.faded}; }}
         #problems::item {{ padding: 2px 9px; }}
         #inside {{ background: {t.panel}; border-bottom: 2px solid {t.accent}; }}

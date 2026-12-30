@@ -7,6 +7,7 @@ from PySide6.QtGui import QColor, QFont, QPen
 from . import symbols, view as V
 from .geometry import middle, rounded
 from .theme import paint
+from .view import DEVICES
 from .tools import Box, Wire
 
 
@@ -90,7 +91,7 @@ class Painting:
         if self.dragging:
             painter.setOpacity(0.6)
             painter.translate(self.mouse)
-            group = "device" if self.dragging in ("background", "stimulator", "recorder", "probe") else "cell"
+            group = "device" if self.dragging in DEVICES else "cell"
             symbols.draw(painter, V.Part("", "", group, self.dragging, "", 0, 0, stem=self.dragging == "pyramidal"),
                          self.theme, scale)
 

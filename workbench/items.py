@@ -72,7 +72,7 @@ class LineItem(QGraphicsItem):
             else c.color_of(line)
         wide = chosen or lit
         pen = QPen(color, max(2.4 if chosen else 2 if lit else 1.4, (1.6 if wide else 0.9) / scale))
-        if line.kind == "record" or line.paused:
+        if line.kind in ("record", "play") or line.paused:
             pen.setDashPattern([5, 4])
         painter.setPen(pen)
         painter.setBrush(Qt.BrushStyle.NoBrush)

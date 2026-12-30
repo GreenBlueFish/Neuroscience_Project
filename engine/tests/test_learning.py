@@ -639,3 +639,16 @@ def test_a_monkey_with_a_network_that_learns(seed):
         for name in ("ab", "ba", "aa"):
             w = net[name].weight
             assert w.min() >= 0 and (not net[name].learns or w.max() <= 400)
+
+
+def test_partners_say_what_a_weight_was_at_the_start():
+    net = run(learning())
+    net.run(100)
+    w, first, pairs = net["ab"].weight, net["ab"].first_weight, net["ab"].pairs
+    a, b = pairs[len(pairs) // 2]
+    [out] = [p for p in net["a"].partners(a) if p["wire"] == "ab"]
+    order = np.argsort(out["cells"])
+    assert (out["weight"][order] == w[pairs[:, 0] == a]).all() and (out["first"][order] == first[pairs[:, 0] == a]).all()
+    [into] = [p for p in net["b"].partners(b, incoming=True) if p["wire"] == "ab"]
+    assert sorted(into["first"]) == sorted(first[pairs[:, 1] == b])
+    assert all("first" not in p for p in net["b"].partners(b))

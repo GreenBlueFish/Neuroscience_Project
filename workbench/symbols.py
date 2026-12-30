@@ -6,7 +6,7 @@ from colfile import fields as F
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QFont, QPainterPath, QPen, QPolygonF, QRadialGradient, QTransform
 
-from .view import BODY, CHIP_HEAD, CHIP_WIDTH, STEM, TAG_HEIGHT, TAG_WIDTH, USUAL, chip_height, pin_spot
+from .view import BODY, CHIP_HEAD, CHIP_WIDTH, DEVICES, STEM, TAG_HEIGHT, TAG_WIDTH, USUAL, chip_height, pin_spot
 
 B = BODY
 FONT = 11
@@ -27,7 +27,7 @@ def outline(kind):
         path.addEllipse(QPointF(0, 0), B - 2, B - 2)
     elif kind == "reticular":
         path.addEllipse(QPointF(0, 0), B + 8, B - 7)
-    elif kind in ("background", "stimulator", "recorder", "probe"):
+    elif kind in DEVICES:
         path.addRect(QRectF(-B + 1, -B + 1, 2 * B - 2, 2 * B - 2))
     else:
         path.addRoundedRect(QRectF(-B - 7, -B + 2, 2 * B + 14, 2 * B - 4), 9, 9)
@@ -139,6 +139,10 @@ def _marks(painter, kind, color, theme):
             painter.drawLine(QPointF(x, y - 4), QPointF(x, y + 4))
     elif kind == "stimulator":
         painter.drawPolyline([QPointF(*p) for p in ((-13, 8), (-6, 8), (-6, -8), (6, -8), (6, 8), (13, 8))])
+    elif kind == "patterns":            # two rows of cells, with other ones filled in each
+        for x, y, full in ((-9, -7, 1), (0, -7, 0), (9, -7, 1), (-9, 7, 0), (0, 7, 1), (9, 7, 1)):
+            painter.setBrush(color if full else Qt.BrushStyle.NoBrush)
+            painter.drawEllipse(QPointF(x, y), 3, 3)
     elif kind == "recorder":
         painter.setBrush(color)
         painter.setPen(Qt.PenStyle.NoPen)
@@ -219,7 +223,7 @@ def icon(kind, theme, size=26):
     painter.translate(size, size + (5 if kind == "pyramidal" else 0))
     zoom = size / (B + (18 if kind == "pyramidal" else 12))
     painter.scale(zoom, zoom)
-    group = "device" if kind in ("background", "stimulator", "recorder", "probe") else "cell"
+    group = "device" if kind in DEVICES else "cell"
     part = Part(kind, kind, group, kind, "", 0, 0, stem=kind == "pyramidal")
     draw(painter, part, theme, 1)
     painter.end()

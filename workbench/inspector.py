@@ -27,9 +27,10 @@ from colfile.network import merge
 from colfile.sizes import synapse_count
 
 from . import view as V
-from .boxes import Bind, Entry, label_of
+from .boxes import Bind, Entry, complaint, label_of
 from .document import GONE, Refused, get
-from .fields_form import FieldsForm
+from .fields_form import START, FieldsForm
+from .learning_view import ADAPTIVE, SPIKE_COST, LearningView
 from .theme import PAINTS
 
 KEPT = ("id", "kind", "layer", "from", "to", "share", "use", "on", "at")       # an item is nothing without these
@@ -67,12 +68,16 @@ def effective(document, path):
         if rest is not None:
             out.setdefault("start_voltage", rest)
             out["dendrite"] = {"rest": rest} | (out["dendrite"] if isinstance(out.get("dendrite"), dict) else {})
+        out.setdefault("adaptive_threshold", "none")
         if kind == "populations":
             out.setdefault("parts", 2 if out.get("kind") == "pyramidal" else 1)
         return out
     if kind == "wires" or path[1:3] == ("defaults", "wire"):
-        out = merge(F.WIRE_DEFAULTS, part.get("wire", {}) if kind == "wires" else {})
-        return merge(out, own)
+        out = merge(merge(F.WIRE_DEFAULTS, part.get("wire", {}) if kind == "wires" else {}), own)
+        rule = out["learning"]
+        if isinstance(rule, dict) and rule.get("rule") == "stdp":
+            out["learning"] = {"spike_cost": 0, **F.FIRES} | rule
+        return out
     if path[1:3] == ("defaults", "dendrite"):
         return merge(F.POPULATION_DEFAULTS["dendrite"], own)
     if len(path) == 1:
@@ -87,19 +92,21 @@ def effective(document, path):
 class Inspector(FieldsForm, QScrollArea):
     said = Signal(str)
     open_column = Signal(str)
+    rebuilt = Signal()
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setWidgetResizable(True)
         self.setFrameShape(QFrame.Shape.NoFrame)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self.canvas = self.document = None
+        self.canvas = self.document = self.learning = None
+        self.prefix = ""                # the box that is looked into, with a slash
         self.open_groups = {"model", "run", "lands", "on"}
         self.later = QTimer(self, singleShot=True, interval=0, timeout=self.rebuild)
         self._known = {}
 
-    def look_at(self, canvas):
-        self.canvas = canvas
+    def look_at(self, canvas, prefix=""):
+        self.canvas, self.prefix = canvas, prefix
         self.document = canvas.document if canvas else None
         self.rebuild()
 
@@ -124,6 +131,7 @@ class Inspector(FieldsForm, QScrollArea):
         self.rows = QVBoxLayout(page)
         self.rows.setContentsMargins(14, 12, 12, 14)
         self.rows.setSpacing(5)
+        self.learning = None            # the view of a learning wire, when one is selected
         if self.document:
             self._fill()
         self.rows.addStretch(1)
@@ -140,6 +148,7 @@ class Inspector(FieldsForm, QScrollArea):
                     again.selectAll()
                 elif isinstance(again, QPlainTextEdit):
                     again.moveCursor(again.textCursor().MoveOperation.End)
+        self.rebuilt.emit()
 
     def _title(self, name, words=""):
         title = QLabel(name)
@@ -311,6 +320,8 @@ class Inspector(FieldsForm, QScrollArea):
                 skip |= {"p"} if not rules & {"random", "random_multi"} else set()
             shown = {name for b in bases for name in (get(d.state, b) or {})}
             self._fields(bases, F.WIRE, skip=skip - (shown - {"id"}))
+            if len(bases) == 1 and not all(device):
+                self._learning(first, bases[0])
             self._color(keys)
             if len(keys) == 1 and self.canvas.can_divide(keys[0]):
                 self._button("Divide wire", lambda: self.canvas.divide(keys[0]))
@@ -318,12 +329,54 @@ class Inspector(FieldsForm, QScrollArea):
             if len(ids) == 1:
                 self._title(f"{first.id} to {first.b}", "Where this input lands")
             self._fields(bases, F.PIN.kinds["in"].fields["lands"].item)
+        elif first.kind == "play":
+            self._title(f"{first.id} plays to {first.b}", "It makes these cells fire, as Send pulse does.")
         elif first.kind == "record":
             self._title(f"{first.id} watches {first.a}", "This changes nothing in the network.")
         else:
             self._title(f"{first.a} to {first.id}", "The cells behind this output.")
         if any(d.state["bends"].get(k) for k in keys):
             self._button("Route again", lambda: self._route_again(keys))
+
+    def _learning(self, line, base):
+        """What a wire that learns looks like now, and its two helpers."""
+        rule = self.effective(base).get("learning")
+        if not isinstance(rule, dict):
+            return
+        helpers, target = [], self._target_of(base)
+        if rule.get("rule") == "stdp":
+            cost = Bind(self, [base], ("learning", "spike_cost"), F.Number(low=0), ((1, "rule"),))
+            helpers.append(("helper cost", "A cost for each spike of a cell", bool(V.number(rule.get("spike_cost"))),
+                            lambda on: cost.set(SPIKE_COST if on else 0)))
+        if target:
+            adapts = Bind(self, [target], ("adaptive_threshold",), None)
+            name = get(self.document.state, target)["id"]
+            helpers.append(("helper threshold", f"Adaptive threshold for {name}",
+                            isinstance(self.effective(target).get("adaptive_threshold"), dict),
+                            lambda on: adapts.set(ADAPTIVE if on else GONE)))
+        good = not complaint(F.WIRE.fields["learning"], rule)
+        self.learning = LearningView(self.canvas.theme, self.prefix + line.id, rule if good else {}, helpers)
+        self._wide(self.learning)
+
+    def _target_of(self, base):
+        """Where the group is that a wire goes to, when it is in this drawing."""
+        to = (get(self.document.state, base) or {}).get("to")
+        kind, i, _ = self.document.find(to.partition("@")[0]) if isinstance(to, str) else (None, 0, None)
+        return ("chip", kind, i) if kind == "populations" else None
+
+    def _start_learning(self, bind, rule):
+        """Give wires a rule, with a largest weight that suits each, and both helpers on."""
+        with self.document.step("Learning"):
+            for base in bind.bases:
+                wire = self.effective(base)
+                weight = wire.get("weight")
+                mean = V.number(weight.get("mean") if isinstance(weight, dict) else weight)
+                Bind(self, [base], bind.path, bind.field).set(
+                    {"rule": rule} | START[rule] | ({"w_max": float(f"{2 * mean:.4g}")} if mean > 0 else {}))
+                target = self._target_of(base)
+                known = target and get(self.effective(target), ("model", "name")) in F.MODEL_DEFAULTS
+                if known and self.effective(target).get("adaptive_threshold") == "none":
+                    self.document.set((*target, "adaptive_threshold"), dict(ADAPTIVE))
 
     def _button(self, words, action):
         button = QPushButton(words)
@@ -499,7 +552,9 @@ def style(theme):
     QWidget {{ font-size: 12px; }}
     #page, QScrollArea {{ background: {t.panel}; }}
     #title {{ font-size: 14px; font-weight: 600; color: {t.ink}; }}
-    #note {{ color: {t.faded}; }}
+    #note, #fires {{ color: {t.faded}; }}
+    #fires[verdict="good"] {{ color: {t.excite}; }}
+    #fires[verdict="little"], #fires[verdict="much"] {{ color: {t.inhibit}; }}
     QLabel[faded="true"], QToolButton[faded="true"] {{ color: {t.faded}; }}
     QLineEdit, QPlainTextEdit {{ background: {t.canvas}; color: {t.ink}; border: 1px solid {t.rule};
         border-radius: 4px; padding: 2px 5px; min-height: 18px; selection-background-color: {t.accent}; }}

@@ -5,6 +5,7 @@ draws. Jobs are done between two steps.
 """
 
 import copy
+import hashlib
 import importlib.util
 import inspect
 import threading
@@ -16,12 +17,14 @@ from pathlib import Path
 
 import numpy as np
 
+from .weights import SAMPLE_EVERY, BINS, Weights, firing_of, largest, learning_wires, pieces
+
 QUICK = 1.0             # seconds. A network that was built faster than this restarts by itself
 TIDY_EVERY = 1000       # steps, as in colengine/engine.py
 LEAST_KEPT = 10         # ms of spikes the engine always keeps, so that none is dropped before it was seen
 LONGEST = 0.015         # seconds of stepping before looking at the queue again
 
-NO_ENGINE = ("Running needs the engine, version 0.2.0 or newer. Publish or install it as engine/README.md says, "
+NO_ENGINE = ("Running needs the engine, version 0.3.0 or newer. Publish or install it as engine/README.md says, "
              "then start the app again.")
 
 
@@ -33,8 +36,8 @@ class Cancelled(Exception):
 class Event:
     """One thing that was done to a running network. It happens before the step after `step`."""
     step: int
-    kind: str                   # pulse, change or cell
-    data: tuple = ()            # (group, spikes, every, share), or (group, cell, values)
+    kind: str                   # pulse, change, cell or learning
+    data: tuple = ()            # (group, spikes, every, share), or (group, cell, values), or (on,)
     flat: object = None         # for a change: the network from then on
     chip: object = None         # and its drawing
     repeated: bool = False      # done by repeating an earlier run
@@ -47,6 +50,8 @@ class Log:
     chip: object
     h: float
     events: list = field(default_factory=list)
+    weights: tuple = ()         # the saved weights it began with, as (file, a sign of what is in it), or nothing
+    exact: bool = True          # False when it went on from the past after learning, so it cannot be repeated
 
     def flat_at(self, step):
         return next((e.flat for e in reversed(self.events) if e.kind == "change" and e.step <= step), self.flat)
@@ -58,12 +63,23 @@ def find_engine():
         from colengine import Engine
     except ImportError:
         return None
-    return Engine if hasattr(Engine, "update") else None
+    return Engine if hasattr(Engine, "restart") else None
 
 
-def load_models(folder):
-    """The neuron models in the folder the user chose, as {class name: class}. This runs their code."""
-    found = {}
+def sign_of(file):
+    """Different whenever the saved weights are."""
+    try:
+        return hashlib.sha256(Path(file).read_bytes()).hexdigest()[:16]
+    except OSError:
+        return ""
+
+
+def load_yours(folder):
+    """The neuron models and the learning rules in the folder the user chose, each as {class name: class}.
+
+    This runs their code.
+    """
+    models, rules = {}, {}
     for path in sorted(Path(folder).glob("*.py")) if folder else ():
         spec = importlib.util.spec_from_file_location(f"column_models.{path.stem}", path)
         module = importlib.util.module_from_spec(spec)
@@ -73,15 +89,21 @@ def load_models(folder):
             line = traceback.extract_tb(error.__traceback__)[-1].lineno
             raise ValueError(f"{path.name} in your Models folder has a mistake near line {line}: {error}") from None
         for name, thing in vars(module).items():
-            if inspect.isclass(thing) and thing.__module__ == module.__name__ and hasattr(thing, "slope") \
-                    and hasattr(thing, "after_spike"):
-                found[name] = thing
-    return found
+            if not inspect.isclass(thing) or thing.__module__ != module.__name__:
+                continue
+            if hasattr(thing, "slope") and hasattr(thing, "after_spike"):
+                models[name] = thing
+            elif hasattr(thing, "settings") and (hasattr(thing, "arrives") or hasattr(thing, "fires")):
+                rules[name] = thing
+    return models, rules
 
 
-def wanted_models(flat):
-    names = {p["model"]["name"] for p in flat["populations"]}
-    return {name.removeprefix("plugin:") for name in names if name.startswith("plugin:")}
+def wanted(flat):
+    """The names of the user's own (neuron models, learning rules) that a network needs."""
+    models = {p["model"]["name"] for p in flat["populations"]}
+    rules = {w["learning"]["rule"] for w in learning_wires(flat).values()}
+    return tuple({name.removeprefix("plugin:") for name in names if name.startswith("plugin:")}
+                 for names in (models, rules))
 
 
 class Runner:
@@ -106,6 +128,16 @@ class Runner:
         self.cell_now = None                    # and those values, as (group, cell, time, voltages, settings)
         self.found = None                       # ((group, cell, incoming), what it connects to)
         self.rewinding = False
+        self.learning = True                    # the Learning switch
+        self.start_from = None                  # a file with saved weights, or None for the starting ones
+        self.learned = False                    # weights have changed since the start
+        self.unsaved = False                    # and were not saved since
+        self.earliest = 0.0                     # how far back the run can go on from, besides the start
+        self.said = ""                          # something the user should know
+        self.weights = Weights()                # of the wires that are watched over time
+        self.firing = {}                        # learning wire -> how often the cells it goes to fire
+        self.looked_at = None                   # the wire of the drawing whose weights are wanted now
+        self.wire_now = None                    # and those: (wire, time, mean and quarters, counts, top)
         self._pulses = []                       # (step, path, cells) that are still to come
         self._script = deque()                  # events of an earlier run that are still to be repeated
         self._new, self._cut = [], None
@@ -132,8 +164,24 @@ class Runner:
         """Forward by this many ms, or by one step."""
         self._do(self._some, flat, chip, ms)
 
-    def start_over(self, flat, chip=None):
-        self._do(self._restart, flat, chip)
+    def start_over(self, flat, chip=None, weights=None):
+        """Back to 0 ms, with the starting weights or with those in a file."""
+        self._do(self._from_start, flat, chip, weights)
+
+    def set_learning(self, on):
+        """The Learning switch. While it is off, no weight changes."""
+        self._do(self._by_hand, self._set_learning, on)
+
+    def save_weights(self, file):
+        self._do(self._save_weights, file)
+
+    def watch_weights(self, wires):
+        """Note the weights of these wires every so many ms of the run."""
+        self._do(self._watch_weights, list(wires))
+
+    def look_at_wire(self, wire=None):
+        """Keep `wire_now` up to date with this wire of the drawing, or with none."""
+        self._do(self._look_at_wire, wire)
 
     def change(self, flat, chip=None):
         self._do(self._by_hand, self._change, flat, chip)
@@ -149,9 +197,9 @@ class Runner:
         """Return to an earlier moment, and carry on from there with the values of `flat`."""
         self._do(self._by_hand, self._back, ms, flat, chip)
 
-    def repeat(self, flat, chip, events, play=True):
+    def repeat(self, flat, chip, events, play=True, weights=None):
         """Start over from this network, and do the same things at the same times."""
-        self._do(self._repeat, flat, chip, events, play)
+        self._do(self._repeat, flat, chip, events, play, weights)
 
     def forget(self):
         """Drop the network and its list, because the whole drawing was replaced."""
@@ -195,7 +243,7 @@ class Runner:
         """(version, the log with a list of its own), or None in place of the log."""
         with self._bell:
             log = self.log
-            return self.version, log and Log(log.flat, log.chip, log.h, list(log.events))
+            return self.version, log and Log(log.flat, log.chip, log.h, list(log.events), log.weights, log.exact)
 
     def wait(self, seconds=60):
         """Until every job so far is done. For the tests, and before closing."""
@@ -286,7 +334,12 @@ class Runner:
         if self.saving[2] is not None:          # stop just before the engine drops old spikes, to pick them up
             left = -(now + 1) % TIDY_EVERY
             steps = min(steps, left or 1)
+        if self.weights.rows:
+            every = max(1, round(SAMPLE_EVERY / self.h))
+            steps = min(steps, every - now % every)
         self.net.step(steps)
+        if self.weights.rows and (now + steps) % every == 0:
+            self.weights.sample(self.net)
         self._publish()
         return steps
 
@@ -296,7 +349,15 @@ class Runner:
         with self._bell:
             self._new.append(new)
             self.time, self.kept_from = net.time, net.kept_from
+        self._note_learning()
+        self.unsaved = self.unsaved or self.learned and self.learning
+        for count in self.firing.values():
+            count.add(new, net.time)
         self._look()
+
+    def _note_learning(self):
+        """What the window has to know about learning, after some steps or a jump."""
+        self.learned, self.earliest = self.net.has_learned, self.net.earliest
 
     def _look(self, now=False):
         """Fetch probe voltages and the values of the watched cell, but never spend much time on it."""
@@ -319,7 +380,18 @@ class Runner:
                     {name: float(getattr(group, name)[cell]) for name in (*p.variables[1:], *p.settings)}
             except (KeyError, IndexError, ValueError):
                 self.cell_now = None
+        if self.looked_at:
+            self.wire_now = self._weights_of(self.looked_at)
         self._look_at = begin + max(0.04, 12 * (time.perf_counter() - begin))
+
+    def _weights_of(self, wire):
+        learns = learning_wires(self.flat)
+        paths = [p for p in pieces([w["path"] for w in self.flat["wires"]], wire) if p in learns]
+        if not paths:
+            return None
+        spread, top = self.net.spread(paths), largest(learns[paths[0]])
+        top = top or 1.25 * max(spread[2], 1e-9)
+        return wire, self.net.time, spread, self.net.counts(paths, top, BINS), top
 
     # -- the jobs ----------------------------------------------------------------------
 
@@ -341,8 +413,34 @@ class Runner:
             self.log = Log(flat, chip, self.h) if self.net else None
             self.version += 1
         self._pulses, self.traces, self.cell_now, self.found = [], {}, None, None
+        self.wire_now, self.learned, self.unsaved, self.earliest, self.firing = None, False, False, 0.0, {}
+        self.weights.clear()
+        if self.net:
+            self._begin_learning()
         self._script.clear()
         self._look(now=True)
+
+    def _begin_learning(self):
+        """A run begins: saved weights if they are wanted, the switch as it was left, and new counts."""
+        if self.start_from:
+            try:
+                self.net.restart(weights=self.start_from)
+                self.log.weights = str(self.start_from), sign_of(self.start_from)
+            except ValueError as error:
+                self.said, self.start_from = f"{error} The starting weights are used instead.", None
+        if not self.learning:
+            self.net.learning = False
+            self._note(Event(0, "learning", (False,)))
+        self._count_again()
+        self.weights.sample(self.net)
+
+    def _count_again(self, changed=None):
+        """Start counting how often cells fire, for every learning wire, or for those that are new or changed."""
+        wires = {path: self.net._plan.wires[path] for path in learning_wires(self.flat)}
+        old = self.firing if changed is not None else {}
+        counts = {path: old[path] if path in old and path not in changed else firing_of(self.net, wire)
+                  for path, wire in wires.items()}
+        self.firing = {path: count for path, count in counts.items() if count}
 
     def _note(self, event):
         with self._bell:
@@ -372,12 +470,12 @@ class Runner:
             raise RuntimeError(NO_ENGINE)
         self.error, self.net, self._stop = "", None, False
         self.progress, self.building = (0, len(flat["wires"])), True
-        models = {}
-        if wanted_models(flat):
-            models = load_models(self.models())
-            missing = sorted(wanted_models(flat) - set(models))
+        needs = wanted(flat)
+        yours = load_yours(self.models()) if any(needs) else ({}, {})
+        for need, have, words in zip(needs, yours, ("neuron model", "learning rule")):
+            missing = sorted(need - set(have))
             if missing:
-                raise ValueError(f'The neuron model "{missing[0]}" is not in your Models folder. '
+                raise ValueError(f'The {words} "{missing[0]}" is not in your Models folder. '
                                  "Choose the folder under More, Models folder.")
 
         def progress(done, count):
@@ -386,7 +484,8 @@ class Runner:
                 raise Cancelled
         begin = time.perf_counter()
         every, keep, spikes = self.saving
-        net = engine(flat, models=models, save_every=every, keep=keep, keep_spikes=spikes, progress=progress)
+        net = engine(flat, models=yours[0], rules=yours[1], save_every=every, keep=keep, keep_spikes=spikes,
+                     progress=progress)
         if self._stop:
             raise Cancelled
         self.took = time.perf_counter() - begin
@@ -422,8 +521,9 @@ class Runner:
         self.error = self.notice = ""
         if self.net is None or self._starts_differently(flat):
             return self._forget()
-        if self.net.time or self.net.edits:
-            self.net.back(self.net.time)
+        self.net.learning = True                # before any edit, so that the switch is part of the new run
+        if self.net.time or self.net.edits or self.net.has_learned:
+            self.net.restart()
         if self.net.update(flat):
             return self._forget()
         self.flat = flat
@@ -440,7 +540,8 @@ class Runner:
         reason = "the neuron settings" if not self.net.time and self._starts_differently(flat) else \
             self.net.update(flat)
         if not reason:
-            self.flat = flat
+            old, self.flat = self.flat, flat
+            self._count_again(self._started_again(old, flat))
             with self._bell:
                 self.shown = flat
             self._note(Event(round(self.net.time / self.h), "change", (), flat, chip, repeated))
@@ -450,6 +551,45 @@ class Runner:
         self.notice = reason
         if was and quick:
             self._play(flat, chip)
+
+    @staticmethod
+    def _started_again(old, new):
+        """The wires whose weights began again, or whose cells now get other patterns."""
+        weights = {w["path"]: w["weight"] for w in old["wires"]}
+        plays = [[d for d in flat["devices"] if d["kind"] == "patterns"] for flat in (old, new)]
+        return {w["path"] for w in new["wires"] if w["weight"] != weights.get(w["path"]) or plays[0] != plays[1]}
+
+    def _from_start(self, flat, chip, weights):
+        self.start_from = weights
+        self._restart(flat, chip)
+        if self.net is None and weights:        # it says at once whether they fit
+            self._build(flat, chip)
+
+    def _set_learning(self, on, repeated=False):
+        self.learning = on
+        if self.net:
+            self.net.learning = on
+            self._note(Event(round(self.net.time / self.h), "learning", (on,), repeated=repeated))
+
+    def _save_weights(self, file):
+        if self.net is None:
+            return
+        try:
+            self.net.save_weights(file)
+        except ValueError as error:             # nothing learns here
+            self.said = str(error)
+            return
+        self.unsaved = False
+        self.said = f"The weights of {self.net.time:,.1f} ms are saved in {Path(file).name}."
+
+    def _watch_weights(self, wires):
+        self.weights.watch(wires)
+        if self.net:
+            self.weights.sample(self.net)
+
+    def _look_at_wire(self, wire):
+        self.looked_at, self.wire_now = wire, None
+        self._look(now=True)
 
     def _send(self, flat, chip, path, spikes, every, share):
         self._need(flat, chip)
@@ -484,15 +624,25 @@ class Runner:
         self._pause()
         now, step = round(self.net.time / self.h), max(0, round(ms / self.h))
         if step < now:
+            if self.net.has_learned and 0 < step * self.h < self.net.earliest:
+                self.said = (f"This network has learned, so it can only run on from {self.net.earliest:,.1f} ms or later. "
+                             "It goes on from the present instead.")
+                self._cut = self.time           # so that the window looks at the present again
+                return
             self.rewinding = True
             self.net.back((now - step) * self.h)
             self.rewinding = False
+            step = round(self.net.time / self.h)            # with learning, it lands on a saved moment
+            self.weights.cut(self.net.time)
+            for count in self.firing.values():
+                count.cut(self.net.time)
             with self._bell:
                 cut = self.net.time
                 self._new = [{g: (t[t <= cut], c[t <= cut]) for g, (t, c) in some.items()} for some in self._new]
                 self._cut = cut if self._cut is None else min(self._cut, cut)
                 self.time, self.kept_from = cut, self.net.kept_from
                 self.log.events = [e for e in self.log.events if e.step <= step]
+                self.log.exact = self.log.exact and not self.net.has_learned
                 self.version += 1
             self.flat = self.log.flat_at(step)
             fired = {(e["step"], e["path"]) for e in self.net.edits if e.get("fire")}
@@ -500,9 +650,12 @@ class Runner:
                             if shot[0] >= step and shot[:2] not in fired]
         if flat != self.flat:
             self._change(flat, chip)
+        if self.net:
+            self._note_learning()
         self._look(now=True)
 
-    def _repeat(self, flat, chip, events, play):
+    def _repeat(self, flat, chip, events, play, weights):
+        self.start_from, self.learning = weights, True
         self._restart(flat, chip)
         if self.net is None:
             self._build(flat, chip)
@@ -515,6 +668,8 @@ class Runner:
             self._pulse(Event(event.step, "pulse", event.data, repeated=True))
         elif event.kind == "cell":
             self._set_cell(*event.data, repeated=True)
+        elif event.kind == "learning":
+            self._set_learning(*event.data, repeated=True)
         else:
             left = self._script
             self._change(event.flat, event.chip, repeated=True)

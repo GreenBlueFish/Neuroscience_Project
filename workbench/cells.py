@@ -17,10 +17,12 @@ from .symbols import color_of
 GAP, HEAD = 12, 22
 
 
-def together(cells, weight, delay):
-    """One row for each partner: (cells, how many connections, their total weight, mean delay)."""
+def together(cells, weight, delay, first=None):
+    """One row for each partner: (cells, how many connections, their total weight, mean delay, weight at the start)."""
     who, back, count = np.unique(cells, return_inverse=True, return_counts=True)
-    return who, count, np.bincount(back, weight, len(who)), np.bincount(back, delay, len(who)) / np.maximum(count, 1)
+    first = weight if first is None else first
+    return who, count, np.bincount(back, weight, len(who)), np.bincount(back, delay, len(who)) / np.maximum(count, 1), \
+        np.bincount(back, first, len(who))
 
 
 def layout(cells, wide, high):
@@ -215,15 +217,18 @@ class Dots(QWidget):
 
     def _lines(self, painter, frames):
         start, ends = self._ends(frames)
-        color = self.panel.theme.color("accent")
         most = max((rows[2].max() for _, rows, _, _ in ends), default=0) or 1
         many = sum(len(xs) for _, _, xs, _ in ends)
-        for _, (who, count, weight, _), xs, ys in ends:
+        for _, (who, count, weight, _, first), xs, ys in ends:
             seen = min(150, max(22, 9000 // max(many, 1)))          # the more lines, the fainter, so the dots stay visible
             thin = 0.5 if many > 150 else 1
             level = np.ceil(weight / most * 4).astype(int)          # a few widths are enough, and much quicker
-            for step in range(5):
-                mine = level == step
+            moved = np.sign(weight - first) * (np.abs(weight - first) > 0.01 * np.maximum(first, 1e-9))
+            for step, way in ((step, way) for step in range(5) for way in (0, -1, 1)):
+                mine = (level == step) & (moved == way)
+                if not mine.any():
+                    continue
+                color = self.panel.theme.color({0: "accent", 1: "excite", -1: "inhibit"}[way])       # grown or shrunk
                 color.setAlpha(min(255, round(seen * (1 + step / 3))))
                 painter.setPen(QPen(color, 0.6 + 0.6 * thin * step))
                 painter.drawLines([p for x, y in zip(xs[mine].tolist(), ys[mine].tolist())
@@ -240,7 +245,7 @@ class Dots(QWidget):
         frames = self.frames()
         start, ends = self._ends(frames)
         found = self.cell_at(self.point)
-        for frame, (who, count, weight, delay), xs, ys in ends:
+        for frame, (who, count, weight, delay, first), xs, ys in ends:
             i = None
             if found and found[0] == frame[0]:
                 hit = np.flatnonzero(who == found[1])
@@ -254,7 +259,8 @@ class Dots(QWidget):
                 i = near if away[near] < 3 and not (found and found == self.panel.ring) else None
             if i is not None:
                 times = f", connected {count[i]} times, together" if count[i] > 1 else ","
-                return f"Cell {who[i]} of {frame[0]}{times} {weight[i]:,.4g} pA, {delay[i]:.3g} ms"
+                return f"Cell {who[i]} of {frame[0]}{times} {weight[i]:,.4g} pA, {delay[i]:.3g} ms" + \
+                    (f", {first[i]:,.4g} pA at the start" if not math.isclose(first[i], weight[i], rel_tol=1e-4) else "")
         return f"Cell {found[1]} of {found[0]}" if found else ""
 
     def _words(self, painter, frames):
@@ -419,9 +425,9 @@ class CellsPanel(QWidget):
         self.partners = {}
         for group in self.groups:
             [(whole, low, high)] = self.places.parts[group]
-            mine = [(w["cells"][keep] - low, w["weight"][keep], w["delay"][keep]) for w in self.everywhere
+            mine = [(w["cells"][keep] - low, w["weight"][keep], w["delay"][keep], w.get("first", w["weight"])[keep]) for w in self.everywhere
                     if w["population"] == whole for keep in [(w["cells"] >= low) & (w["cells"] < high)]]
-            if mine and sum(len(c) for c, _, _ in mine):
+            if mine and sum(len(c) for c, *_ in mine):
                 self.partners[group] = together(*(np.concatenate(x) for x in zip(*mine)))
 
     def kind_of(self, group):

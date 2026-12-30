@@ -10,6 +10,7 @@ from colfile import fields as F
 from . import view as V
 from .boxes import Bind, Choice, Entry, Json, Page, Words, label_of
 from .document import GONE, Refused, get
+from .learning_view import ADAPTIVE, SPIKE_COST
 
 UNITS = {
     "C": "pF", "tau_m": "ms", "E_leak": "mV", "threshold": "mV", "reset": "mV", "refractory": "ms",
@@ -18,12 +19,17 @@ UNITS = {
     "membrane_resistance": "\u03a9\u00b7cm\u00b2", "inner_resistance": "\u03a9\u00b7cm",
     "membrane_capacitance": "\u00b5F/cm\u00b2", "rest": "mV", "coupling": "nS", "weight": "pA", "delay": "ms",
     "tau": "ms", "tau_recover": "ms", "tau_facilitate": "ms", "tau_plus": "ms", "tau_minus": "ms",
-    "w_max": "pA", "rate": "Hz", "start": "ms", "step": "ms", "size": "pA",
+    "w_max": "pA", "rate": "Hz", "start": "ms", "step": "ms", "size": "pA", "every": "ms", "takes": "ms",
 }
 START = {       # what a rule starts with when it is chosen
     "depress_facilitate": {"U": 0.5, "tau_recover": 800, "tau_facilitate": 0},
-    "stdp": {"a_plus": 0.01, "a_minus": 0.012, "tau_plus": 20, "tau_minus": 20, "w_max": 200},
+    "stdp": {"a_plus": 0.01, "a_minus": 0.0105, "tau_plus": 20, "tau_minus": 20, "w_max": 200, "spike_cost": SPIKE_COST},
+    "together": {"cells": 10, "reliable": 0.7, "every": 67},
+    "in_order": {"takes": 20, "mixed": False, "every": 100},
+    "patterns": {"count": 2, "cells": 10, "shared": 0.5, "missing": 0.2, "wrong": 0.03, "spread": 10, "every": 100},
 }
+SWITCHED_ON = {"adaptive_threshold": ADAPTIVE}          # settings that are off, or a few numbers
+A_NUMBER = {"shared": 0.5}              # what a setting starts with when it becomes a number
 ONLY_LIF = ("exact", "exponential_euler")
 NOT_BUILT = ("dormand_prince",)
 YOURS = "Your own"
@@ -42,6 +48,8 @@ class FieldsForm:
 
     def _field(self, bind, field, name, indent):
         label = "Rule" if name == "cells" and isinstance(field, F.Choice) else label_of(name)
+        if name == "on" and {self.effective(b).get("kind") for b in bind.bases} == {"patterns"}:
+            label = "Makes fire"
         if isinstance(field, F.Partial):
             field = field.inner
         if name == "solver":
@@ -82,6 +90,10 @@ class FieldsForm:
     def _unit(self, bind, name):
         if name == "length" and bind.path[0] in ("length", "run"):
             return "ms"             # of a stimulator or a run, not of a dendrite
+        if name == "step" and bind.path[0] == "adaptive_threshold":
+            return "mV"
+        if name == "spread" and bind.path[0] == "play":
+            return "ms"
         if name == "size" and "spikes" in {self.effective(b).get("pattern") for b in bind.bases}:
             return "Hz"
         return UNITS.get(name, "")
@@ -201,6 +213,8 @@ class FieldsForm:
             mine = isinstance(now, str) and now.startswith("plugin:")
 
             def pick(new):
+                if name == "learning" and new in START:
+                    return self._start_learning(bind, new)
                 bind.set(new if new == field.word else {other.tag: "plugin:my_rule"} if new == YOURS
                          else {other.tag: new} | START.get(new, {}))
             self._line(label, Choice(bind, options, YOURS if mine else now, pick), bind, indent=indent)
@@ -211,6 +225,13 @@ class FieldsForm:
                 for key, kind in other.kinds[now].fields.items():
                     if key != other.tag:
                         self._field(inner.below(key, kind), kind, key, indent + 1)
+        elif name in SWITCHED_ON:
+            on = None if bind.mixed else isinstance(value, dict)
+            words = {True: "on", False: field.word}
+            self._line(label, Choice(bind, [field.word, "on"], words.get(on), lambda new: bind.set(
+                SWITCHED_ON[name] if new == "on" else field.word)), bind, indent=indent)
+            for key, kind in other.fields.items() if on else ():
+                self._field(bind.below(key, kind), kind, key, indent + 1)
         elif isinstance(other, F.Object):           # where a wire lands
             keys = list(other.fields)
             now = field.word if value == field.word else next((k for k in keys if get(value, (k,)) is not None), None)
@@ -225,7 +246,7 @@ class FieldsForm:
             now = field.word if value == field.word else "a number" if value is not None else None
 
             def pick(new):
-                bind.set(field.word if new == field.word else 1)
+                bind.set(field.word if new == field.word else A_NUMBER.get(name, 1))
             self._line(label, Choice(bind, [field.word, "a number"], now, pick), bind, indent=indent)
             if now == "a number":
                 self._field(bind, other, "", indent + 1)

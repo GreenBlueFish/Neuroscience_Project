@@ -263,9 +263,10 @@ PYBIND11_MODULE(_engine, m) {
         .def("signal", [](Engine& e, const std::string& name, double value) {
             for (Wire& wire : e.net.wires) if (wire.learning) wire.learning->signal(wire.weight, name, value, e.net.now);
         })
-        .def("spread_of", [](Engine& e, int w) {        // mean, then the lower and upper quarter
+        .def("spread_of", [](Engine& e, std::vector<int> wires) {       // mean, then the lower and upper quarter
             py::gil_scoped_release release;
-            Row all = e.wire(w).weight;
+            Row all;
+            for (int w : wires) all.insert(all.end(), e.wire(w).weight.begin(), e.wire(w).weight.end());
             std::array<double, 3> out{0, 0, 0};
             if (all.empty()) return out;
             out[0] = std::accumulate(all.begin(), all.end(), 0.0) / double(all.size());
@@ -276,12 +277,14 @@ PYBIND11_MODULE(_engine, m) {
             }
             return out;
         })
-        .def("counts_of", [](Engine& e, int w, double top, std::size_t bins) {     // now and at the start
+        .def("counts_of", [](Engine& e, std::vector<int> wires, double top, std::size_t bins) {     // now and at the start
             std::vector<long long> now(bins, 0), first(bins, 0);
-            Wire& x = e.wire(w);
             auto place = [&](double v) { return std::min(bins - 1, std::size_t(std::max(0.0, v / top) * double(bins))); };
-            for (double v : x.weight) ++now[place(v)];
-            if (x.learning) for (float v : x.learning->first) ++first[place(v)];
+            for (int w : wires) {
+                Wire& x = e.wire(w);
+                for (double v : x.weight) ++now[place(v)];
+                if (x.learning) for (float v : x.learning->first) ++first[place(v)];
+            }
             return py::make_tuple(arr(now), arr(first));
         })
         .def("short_term", [](Engine& e, int w, double U, double recover, double build_up) {    // times in ms
@@ -335,12 +338,15 @@ PYBIND11_MODULE(_engine, m) {
             for (u64 k = x.start.at(source); k < x.start.at(source + 1); ++k) other.push_back(x.target(k));
             auto from = x.start[source], to = x.start[source + 1];
             return py::make_tuple(arr(other), arr(Row(x.weight.begin() + from, x.weight.begin() + to)),
-                                  arr(std::vector<u32>(x.delay.begin() + from, x.delay.begin() + to)));
+                                  arr(std::vector<u32>(x.delay.begin() + from, x.delay.begin() + to)),
+                                  arr(x.learning ? std::vector<float>(x.learning->first.begin() + from, x.learning->first.begin() + to)
+                                                 : std::vector<float>()));
         })
         .def("incoming", [](Engine& e, int w, u64 target) {
             std::vector<u64> other;
             Row weight;
             std::vector<u32> delay;
+            std::vector<float> first;
             {
                 py::gil_scoped_release release;
                 Wire& x = e.wire(w);
@@ -350,9 +356,10 @@ PYBIND11_MODULE(_engine, m) {
                             other.push_back(s);
                             weight.push_back(x.weight[k]);
                             delay.push_back(x.delay[k]);
+                            if (x.learning) first.push_back(x.learning->first[k]);
                         }
             }
-            return py::make_tuple(arr(other), arr(weight), arr(delay));
+            return py::make_tuple(arr(other), arr(weight), arr(delay), arr(first));
         })
         .def("run", [](Engine& e, long long steps) { e.net.run(steps); }, py::call_guard<py::gil_scoped_release>())
         .def_property_readonly("now", [](Engine& e) { return e.net.now; })

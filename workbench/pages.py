@@ -21,7 +21,7 @@ PARTS = (("Parts", (("pyramidal", "Pyramidal"), ("stellate", "Spiny stellate"), 
                     ("sst", "SST"), ("vip", "VIP"), ("inhibitory", "Any inhibitory"))),
          ("Thalamus", (("relay_first", "First-order relay"), ("relay_higher", "Higher relay"),
                        ("reticular", "Reticular"))),
-         ("Devices", (("background", "Background"), ("stimulator", "Stimulator"),
+         ("Devices", (("background", "Background"), ("stimulator", "Stimulator"), ("patterns", "Patterns"),
                       ("recorder", "Recorder"), ("probe", "Voltage probe"))))
 
 

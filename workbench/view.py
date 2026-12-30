@@ -13,6 +13,7 @@ from colfile.io import load
 from colfile.network import COPY
 
 THALAMUS = "thalamus"
+DEVICES = tuple(F.DEVICE.kinds)
 USUAL = {"L1": "L1", "L23": "L2/3", "L4": "L4", "L5": "L5", "L6": "L6"}
 SHORT = {"pyramidal": "exc", "stellate": "exc", "relay_first": "relay_first",
          "relay_higher": "relay_higher", "reticular": "trn", "inhibitory": "inh"}
@@ -91,7 +92,7 @@ def pin_spot(part, pin):
 class Line:
     key: str            # also the name its bends are saved under
     id: str             # the item it belongs to
-    kind: str           # wire, record, land or out
+    kind: str           # wire, record, play, land or out
     a: str              # part keys
     b: str
     a_pin: str = ""
@@ -417,7 +418,10 @@ def _add_lines(view, chip, layers):
     for d in items(chip, "devices"):
         on = d.get("on")
         for i, ref in enumerate(on if isinstance(on, list) else [on] if on else []):
-            add(d, "record", ref, d["id"], f"{ref}>{d['id']}", i)
+            if d.get("kind") == "patterns":
+                add(d, "play", d["id"], ref, f"{d['id']}>{ref}", i)
+            else:
+                add(d, "record", ref, d["id"], f"{ref}>{d['id']}", i)
     for p in items(chip, "pins"):
         if p.get("dir", "in") == "out":
             add(p, "out", p.get("from"), p["id"], f"{p['id']}<from")

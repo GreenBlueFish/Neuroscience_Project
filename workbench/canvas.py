@@ -13,6 +13,7 @@ from .painting import Painting
 from .route import Blocks, Lanes
 from .routing import Routing
 from .theme import PAINTS, paint
+from .view import DEVICES
 from .tools import Bend, Box, HandWire, Move, Pan, Wire
 
 PART_DATA = "application/x-workbench-part"
@@ -27,6 +28,7 @@ class Canvas(Routing, Painting, QGraphicsView):
     said = Signal(str)              # a sentence for the status bar
     opened = Signal(str)            # a chip was double-clicked
     asked_cells = Signal(str, bool) # a group was double-clicked, and whether to put it beside the one that is open
+    asked_weights = Signal(str)     # a learning wire whose weights should join the chart, or leave it
     asked_split = Signal(str)       # a layer that needs names for its sublayers
     asked_run = Signal(str)         # a key of the run bar: run, step, long, start or pulse
 
@@ -409,14 +411,24 @@ class Canvas(Routing, Painting, QGraphicsView):
             self.choose(None)
 
     def contextMenuEvent(self, event):
-        if self.tool or self.frozen:
+        if self.tool or self.frozen and not self.looking:
             return self.cancel()
         where = self.scene_point(event.pos())
+        if self.frozen:
+            line = None if self.part_at(where) else self.line_at(where)
+            line = line and self.document.view.lines[line[0]]
+            if line and line.learning:
+                menu = QMenu(self)
+                menu.addAction("Watch its weights", lambda: self.asked_weights.emit(line.id))
+                menu.exec(event.globalPos())
+            return None
         key, line = self.part_at(where), None
         if not key:
             line = self.line_at(where)
             key = line and line[0]
         menu = QMenu(self)
+        if line and self.document.view.lines[key].learning:
+            menu.addAction("Watch its weights", lambda: self.asked_weights.emit(self.document.view.lines[key].id))
         if key and key not in self.selection:
             self.choose(key)
         if key:
@@ -520,7 +532,7 @@ class Canvas(Routing, Painting, QGraphicsView):
         """Drop a new part. The place is a point on the canvas."""
         if self.frozen:
             return
-        add = self.document.add_device if kind in ("background", "stimulator", "recorder", "probe") \
+        add = self.document.add_device if kind in DEVICES \
             else self.document.add_cell
         key = add(kind, where.x(), where.y())
         self.selection = {key}
@@ -546,7 +558,7 @@ class Canvas(Routing, Painting, QGraphicsView):
         if event.mimeData().hasFormat(PART_DATA) and not self.frozen:
             kind = bytes(event.mimeData().data(PART_DATA)).decode()
             self.dragging = kind
-            if kind not in ("background", "stimulator", "recorder", "probe"):
+            if kind not in DEVICES:
                 self.ghosts = self.document.bands_for(kind)
             event.acceptProposedAction()
 
