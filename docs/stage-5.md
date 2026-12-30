@@ -4,6 +4,8 @@ Dec 29, 2026 · @Rowan
 
 Stage 5 makes connections learn, and proves it on networks small enough to check by hand. Whole columns come later, once this can be trusted.
 
+**Built on Dec 29.** All tests pass on Windows and Linux. All four lessons learn from every tested start, with LIF and with Izhikevich cells, and in a small network every weight agrees with Brian2 to about 12 digits. A whole column still does not learn reliably.
+
 ## The stages from here
 
 | Stage | What it adds | Finished when |
@@ -70,7 +72,14 @@ So a cell has to fire sometimes before it can learn, but not for everything. Fir
 
 The last row is a real weakness. Learning one thing after another works badly, because the second pattern takes over cells that the first one needed. So the lessons mix their patterns.
 
-**A whole column does not learn reliably yet.** This is the biggest open risk, and it belongs to stage 7. I let the connections from L4 to L2/3 learn in a column with 2,000 cells, in several ways. The best was a tenth of the connections, each ten times stronger, with the adaptive threshold. With three starts and 400 practice trials, L2/3 went from 66% to 84%, from 74% to 79%, and stayed at 72%. That is too uneven to count as learning. A lower cost per spike did not help.
+**A whole column does not learn reliably yet.** This is the biggest open risk, and it belongs to stage 7. On the finished engine, I let the connections from L4 to L2/3 learn in a column with 2,000 cells, with a tenth of the connections, each ten times stronger, and the adaptive threshold.
+
+| Practice trials | Starts | L2/3 before | L2/3 after |
+| --- | --- | --- | --- |
+| 400 | 5 | 67% on average | 73% on average, from 62% to 80% |
+| 1,500 | 3 | 70% on average | 63% on average |
+
+One start got worse even after 400 trials. With 1,500, the cells went quiet: they fired for 28% of the patterns at first and for 8% at the end, and their weights had sunk to about a third. L2/3 cells also fire from background input, and each such spike costs weight without any input having helped. That is the likely reason, and the first thing to work on in stage 7.
 
 ## Scope
 
@@ -260,7 +269,7 @@ The app knows the starting weights and the latest weights, and nothing in betwee
 - **Save weights,** beside Start over, writes the latest weights to a file next to the drawing, such as `my-column.weights.npz`. Saving again replaces it.
 - **Start over from saved weights** is a second choice on the Start over button. They only fit the exact same connections. After a change of the groups, wires, number of cells, chance of connecting or seed, the app says that they no longer fit and uses the starting weights.
 
-The starting weights need no memory, because the same seed always draws them again. After starting over from saved weights, those count as the start wherever the app compares now with the start.
+To start over, the same seed draws the starting weights again. A rounded copy of them is kept to compare with. After starting over from saved weights, those count as the start wherever the app compares now with the start.
 
 ## Four small lessons
 
@@ -268,7 +277,7 @@ Each lesson is an example file you can open and run. Together they go from one c
 
 | Lesson | What goes in | What came out in my trials | Must hold in the tests |
 | --- | --- | --- | --- |
-| `learn-1-pair` | Two cells and one connection, each firing at chosen moments | The weight matched a sum by hand: 31.7377 pA after 27 and 28 spikes | The same number as by hand, to 9 digits |
+| `learn-1-pair` | Two cells and one connection, each firing at chosen moments | The weight matched a sum by hand. In the example it grows from 50 to 66.3149 pA over 20 spikes of each cell | The same number as by hand, to 9 digits |
 | `learn-2-together` | 100 inputs onto one cell. Half of them often fire together, the rest at random | After 60 seconds, the first half reached the largest weight. The rest ended at 35% to 53% of it | First half above 95% of `w_max`, the rest below 65% |
 | `learn-3-order` | 100 inputs that fire one after another over 20 ms, again and again | After 200 rounds, the first 20 inputs were strong and the last 20 at zero. With the order mixed up, all stayed about equally strong | First 20 inputs above 80% of w\_max, last 20 below 10% |
 | `learn-4-patterns` | Two patterns that share half their inputs, onto ten cells with one inhibitory cell | From 58–70% right to 97–100% | At least 90% from five starts, for LIF and for Izhikevich |
@@ -285,9 +294,9 @@ Lessons 2 to 4 need input that the present stimulator cannot give, so a new devi
 
 | Kind | What it does | Settings |
 | --- | --- | --- |
-| Together | Some cells often fire at the same moment, the rest at random | How many, how often, how reliably |
-| In order | One cell after another | How long one round takes, the pause between rounds |
-| Patterns | One of several sets of cells, picked at random | How many patterns, cells in each, how much they share, spikes missing, wrong spikes, over how many ms the spikes are spread, the pause |
+| Together | Some cells often fire at the same moment, the rest at random | How many cells, how reliably, one round every so many ms. Every cell fires equally often |
+| In order | One cell after another | How long it takes, one round every so many ms, and whether the order is mixed up |
+| Patterns | One of several sets of cells, picked at random | How many patterns, cells in each, how much they share, spikes missing, wrong spikes, over how many ms the spikes are spread, one round every so many ms |
 
 It has its own seed, so the same file always gives the same lesson. Stage 7 uses the same part.
 
@@ -320,9 +329,9 @@ Measured on one computer, for a calmed 2,000-cell column with 7.8 million connec
 | --- | --- | --- |
 | None | 0 | 1.1 s |
 | L4 to L2/3 | 0.5 million | 1.3 s |
-| All wires between excitatory cells | 4.1 million | 2.9 s |
+| All wires between excitatory cells | 4.1 million | 2.8 s |
 
-Each connection that learns needs about 24 bytes more memory, on top of 16 today.
+Each connection that learns needs about 28 bytes more memory, on top of 16 today.
 
 ### Tidying first
 
@@ -407,7 +416,7 @@ All of these run on Windows and Linux on GitHub.
 
 Tasks 2 to 5 come before anything you can see, on purpose. If the lessons do not work, nothing after them matters.
 
-**What you need to do:** answer the two questions at the top, or say to use the suggestions.
+**What you need to do:** publish and install engine 0.3.0. The commands are in the to-do list.
 
 ## Sources
 
